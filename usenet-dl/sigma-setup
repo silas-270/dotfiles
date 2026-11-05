@@ -1,0 +1,72 @@
+#!/bin/bash
+# sigma-setup — creates the encrypted partition in the space Windows freed on the HDD.
+# Run once with: sudo sigma-setup
+#
+# Only touches the empty space behind sda2. Refuses to run unless the disk is the
+# expected one, sda2 was really shrunk and no sda3 exists. Never writes to sda1 or sda2.
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+
+DISK="/dev/sda"
+PART="/dev/sda3"
+MODEL="WDC WD20EZAZ-00L9GB0"
+NTFS_UUID="DAEA5359EA5330CD"
+MAPPER="sigma"
+MOUNT="/mnt/sigma"
+GIB=$((1024 * 1024 * 1024 / 512))
+
+die() { echo "sigma-setup: $*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || die "bitte mit sudo ausführen"
+
+[[ "$(lsblk -dno MODEL "$DISK" | sed 's/ *$//')" == "$MODEL" ]] || die "sda ist nicht die erwartete Platte"
+[[ "$(lsblk -no UUID /dev/sda2)" == "$NTFS_UUID" ]] || die "sda2 ist nicht das erwartete NTFS"
+[[ "$(lsblk -no PTTYPE "$DISK" | head -1)" == gpt ]] || die "keine GPT-Partitionstabelle"
+[[ -z "$(lsblk -lno NAME "$DISK" | grep -vE '^sda[123]?$' || true)" ]] || die "unerwartete Partitionen auf sda"
+
+if [[ -e "$PART" ]]; then
+    # An earlier run stopped after creating the partition: continue only if it is still empty.
+    [[ "$(lsblk -no PARTLABEL "$PART")" == sigma ]] || die "$PART gibt es schon und gehört nicht zu sigma"
+    [[ -z "$(lsblk -no FSTYPE "$PART")" ]] || die "$PART ist nicht leer, nichts geändert"
+    echo "$PART ist schon angelegt und leer, es geht mit der Verschlüsselung weiter."
+else
+    start2="$(cat /sys/block/sda/sda2/start)"
+    size2="$(cat /sys/block/sda/sda2/size)"
+    disk_size="$(cat /sys/block/sda/size)"
+    (( size2 < 1000 * GIB )) || die "sda2 ist noch $((size2 / GIB)) GiB groß, Windows hat nicht verkleinert"
+
+    # First 1 MiB boundary behind sda2.
+    first=$(( (start2 + size2 + 2047) / 2048 * 2048 ))
+    free=$(( disk_size - first ))
+    (( free > 1000 * GIB )) || die "nur $((free / GIB)) GiB frei hinter sda2"
+
+    echo "NTFS (sda2) bleibt unverändert: $((size2 / GIB)) GiB"
+    echo "Neu: $PART ab Sektor $first, $((free / GIB)) GiB, LUKS2 + ext4"
+    read -r -p "Zum Anlegen genau 'sigma anlegen' eintippen: " answer
+    [[ "$answer" == "sigma anlegen" ]] || die "abgebrochen, nichts geändert"
+
+    before="$(sfdisk -d "$DISK" | grep -E '^/dev/sda[12] ')"
+    parted -s "$DISK" unit s mkpart sigma "${first}s" 100%
+    partprobe "$DISK"
+    udevadm settle
+    [[ -b "$PART" ]] || die "$PART wurde nicht angelegt"
+    after="$(sfdisk -d "$DISK" | grep -E '^/dev/sda[12] ')"
+    [[ "$before" == "$after" ]] || die "sda1 oder sda2 sehen anders aus, bitte Claude fragen, nicht weitermachen"
+    [[ "$(cat /sys/block/sda/sda3/start)" -ge "$first" ]] || die "$PART liegt falsch"
+    [[ "$(lsblk -no PARTLABEL "$PART")" == sigma ]] || die "$PART hat das falsche Label"
+fi
+
+echo "Jetzt die neue Passphrase festlegen."
+# Short passphrases are the owner's call; change it later with: cryptsetup luksChangeKey
+cryptsetup luksFormat --batch-mode --force-password --verify-passphrase --type luks2 "$PART"
+cryptsetup open "$PART" "$MAPPER"
+mkfs.ext4 -q -m 0 -L sigma "/dev/mapper/$MAPPER"
+
+mkdir -p "$MOUNT"
+# Protects the empty mountpoint: while locked, nothing can write onto the SSD by accident.
+chattr +i "$MOUNT"
+mount "/dev/mapper/$MAPPER" "$MOUNT"
+chown "${SUDO_USER:-root}:${SUDO_USER:-root}" "$MOUNT"
+chmod 0700 "$MOUNT"
+restorecon -R "$MOUNT" 2>/dev/null || true
+
+echo "Fertig: $MOUNT ist eingehängt, $(df -h --output=avail "$MOUNT" | tail -1 | tr -d ' ') frei."

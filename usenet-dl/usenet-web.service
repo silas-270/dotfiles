@@ -1,0 +1,17 @@
+[Unit]
+Description=Bridge from the desktop's loopback to the NZBGet web UI in the namespace
+BindsTo=usenet-dl.service
+After=usenet-dl.service
+Requires=usenet-web.socket
+After=usenet-web.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:6789
+NetworkNamespacePath=/run/netns/usenet
+User=nobody
+# No NoNewPrivileges, DynamicUser or PrivateDevices: each sets no_new_privs, which
+# blocks the SELinux transition to systemd_socket_proxyd_t that allows the connection.
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=

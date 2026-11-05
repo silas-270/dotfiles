@@ -1,0 +1,24 @@
+[Unit]
+Description=Jellyfin Media Server
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+AddDevice=nvidia.com/gpu=all
+SecurityLabelDisable=true
+Image=docker.io/jellyfin/jellyfin:latest
+ContainerName=jellyfin
+AutoUpdate=registry
+PublishPort=8096:8096/tcp
+# Everything lives on the encrypted partition; the photo disk is not visible.
+Volume=/mnt/sigma/jellyfin/config:/config
+Volume=/mnt/sigma/jellyfin/cache:/cache
+# The single media folder: all films, and where NZBGet puts finished downloads.
+Volume=/mnt/sigma/usenet/dst:/media/usenet:ro
+
+[Service]
+# Started by "sigma unlock", not at boot: on the locked, empty mountpoint Jellyfin
+# could otherwise drop the library.
+ExecStartPre=/usr/bin/mountpoint -q /mnt/sigma
+Restart=on-failure
+TimeoutStartSec=900

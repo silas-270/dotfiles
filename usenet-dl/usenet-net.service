@@ -1,0 +1,11 @@
+[Unit]
+Description=Usenet network namespace with the Mullvad tunnel
+# Started only by usenet-net or usenet-dl.service; never enabled.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/usenet-net up
+ExecStopPost=/usr/local/sbin/usenet-net down

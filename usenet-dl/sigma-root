@@ -1,0 +1,27 @@
+#!/bin/bash
+# sigma-root — privileged half of unlocking and locking the encrypted partition.
+# Usage: sigma-root unlock | lock
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+
+PART="/dev/disk/by-partlabel/sigma"
+MAPPER="sigma"
+MOUNT="/mnt/sigma"
+
+die() { echo "sigma: $*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || die "muss als root laufen"
+
+case "${1:-}" in
+    unlock)
+        mountpoint -q "$MOUNT" && { echo "Ist schon entsperrt."; exit 0; }
+        [[ -e "/dev/mapper/$MAPPER" ]] || cryptsetup open "$PART" "$MAPPER"
+        mount "/dev/mapper/$MAPPER" "$MOUNT"
+        ;;
+    lock)
+        systemctl stop usenet-web.socket usenet-web.service usenet-dl.service usenet-net.service 2>/dev/null || true
+        if mountpoint -q "$MOUNT"; then umount "$MOUNT"; fi
+        if [[ -e "/dev/mapper/$MAPPER" ]]; then cryptsetup close "$MAPPER"; fi
+        ;;
+    *)
+        die "Benutzung: sigma-root unlock | lock" ;;
+esac

@@ -1,0 +1,24 @@
+#!/bin/bash
+# usenet — Usenet download on the desktop. User-facing wrapper for usenet-net.
+#
+#   usenet on       start tunnel and NZBGet
+#   usenet off      stop NZBGet and tunnel
+#   usenet status   tunnel and client state
+#   usenet web      how to open the web UI from the laptop, with its login
+set -uo pipefail
+
+HELPER="/usr/local/sbin/usenet-net"
+CONF="/mnt/sigma/usenet/nzbget.conf"
+
+case "${1:-}" in
+    on)     sudo -n "$HELPER" on ;;
+    off)    sudo -n "$HELPER" off ;;
+    status) sudo -n "$HELPER" status ;;
+    web)
+        echo "Auf dem Laptop: ssh -N -L 6789:127.0.0.1:16789 desktop"
+        echo "Dann öffnen:    http://127.0.0.1:6789"
+        echo "Nutzer:         nzbget"
+        echo "Passwort:       $(sed -n 's/^ControlPassword=//p' "$CONF")" ;;
+    *)
+        echo "Benutzung: usenet on | off | status | web" >&2; exit 2 ;;
+esac

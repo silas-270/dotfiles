@@ -1,0 +1,35 @@
+[Unit]
+Description=Usenet client (NZBGet) inside the Mullvad namespace
+# Started and stopped only by usenet-net; never enabled.
+Requires=usenet-net.service
+BindsTo=usenet-net.service
+After=usenet-net.service
+# Refuses to start without the encrypted partition and stops if it goes away.
+RequiresMountsFor=/mnt/sigma/usenet
+BindsTo=mnt-sigma.mount
+After=mnt-sigma.mount
+
+[Service]
+Type=simple
+User=silas270
+Group=silas270
+ExecStart=/opt/nzbget/nzbget -s -c /mnt/sigma/usenet/nzbget.conf -o OutputMode=log
+NetworkNamespacePath=/run/netns/usenet
+# Own resolver view: names go to Mullvad's DNS, never to systemd-resolved.
+BindReadOnlyPaths=/etc/netns/usenet/resolv.conf:/etc/resolv.conf
+BindReadOnlyPaths=/etc/netns/usenet/nsswitch.conf:/etc/nsswitch.conf
+# No unix sockets: blocks the way to resolved and D-Bus in the main namespace.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+# Sees only its own folder: not the photo disk, the stick or the home directory.
+ProtectHome=yes
+TemporaryFileSystem=/mnt
+BindPaths=/mnt/sigma/usenet
+ProtectSystem=strict
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+UMask=0027
+Restart=on-failure
+RestartSec=2

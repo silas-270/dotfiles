@@ -1,0 +1,8 @@
+[Unit]
+Description=NZBGet web UI on the desktop's loopback only
+BindsTo=usenet-dl.service
+After=usenet-dl.service
+
+[Socket]
+# Different from NZBGet's own port 6789 to keep the two sides apart.
+ListenStream=127.0.0.1:16789

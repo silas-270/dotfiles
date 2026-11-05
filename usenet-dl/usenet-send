@@ -1,0 +1,24 @@
+#!/bin/bash
+# usenet-send — runs on the laptop: hands NZB files to the desktop's watch folder.
+# Needs the laptop's VPN lock off, because the lock blocks the home network.
+# NZBGet only picks up *.nzb, so a file appears there only once it is complete.
+#
+# Usage: usenet-send <file.nzb>...
+set -euo pipefail
+
+HOST="desktop"
+NZB_DIR="/mnt/sigma/usenet/nzb"
+
+[[ $# -ge 1 ]] || { echo "Benutzung: usenet-send <datei.nzb>..." >&2; exit 2; }
+for f in "$@"; do
+    [[ -f "$f" && "$f" == *.nzb ]] || { echo "usenet-send: keine NZB-Datei: $f" >&2; exit 1; }
+done
+
+for f in "$@"; do
+    name="$(basename -- "$f")"
+    tmp="$NZB_DIR/.upload-$$.tmp"
+    scp -q -- "$f" "$HOST:$tmp"
+    # shellcheck disable=SC2029
+    ssh "$HOST" "mv -- $(printf '%q' "$tmp") $(printf '%q' "$NZB_DIR/$name")"
+    echo "Übergeben: $name"
+done

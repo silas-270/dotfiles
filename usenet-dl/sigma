@@ -1,0 +1,26 @@
+#!/bin/bash
+# sigma — unlocks or locks the encrypted partition and starts or stops Jellyfin with it.
+# The passphrase is asked for in the terminal; from elsewhere use: ssh -t desktop sigma unlock
+#
+#   sigma unlock   ask for the passphrase, mount, start Jellyfin
+#   sigma lock     stop Jellyfin and the download, unmount, lock
+#   sigma status   current state
+set -uo pipefail
+
+HELPER="/usr/local/sbin/sigma-root"
+
+case "${1:-}" in
+    unlock)
+        sudo -n "$HELPER" unlock || exit $?
+        systemctl --user start jellyfin.service
+        echo "Entsperrt, Jellyfin startet." ;;
+    lock)
+        systemctl --user stop jellyfin.service
+        sudo -n "$HELPER" lock || exit $?
+        echo "Gesperrt." ;;
+    status)
+        if mountpoint -q /mnt/sigma; then echo "Partition: entsperrt"; else echo "Partition: gesperrt"; fi
+        echo "Jellyfin:  $(systemctl --user is-active jellyfin.service)" ;;
+    *)
+        echo "Benutzung: sigma unlock | lock | status" >&2; exit 2 ;;
+esac

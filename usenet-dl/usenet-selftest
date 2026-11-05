@@ -1,0 +1,203 @@
+#!/bin/bash
+# usenet-selftest — attacks the Usenet namespace and captures what leaves the NIC.
+# Client checks run only when /mnt/sigma is mounted; a skipped check is reported.
+# Exit code 0 only if every check that ran passed. Stops what it started.
+set -uo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+umask 077
+
+[[ $EUID -eq 0 && -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] || { echo "bitte per sudo als normaler Nutzer starten" >&2; exit 1; }
+
+NS="usenet"
+IFACE="usenet0"
+HELPER="/usr/local/sbin/usenet-net"
+NEWS_HOST="${NEWS_HOST:-eunews.frugalusenet.com}"
+ME="$SUDO_USER"
+HOME_DIR="$(getent passwd "$ME" | cut -d: -f6)"
+WORK="$(mktemp -d)"
+chmod 755 "$WORK"
+FAILED=0
+SKIPPED=0
+PIDS=()
+
+# shellcheck disable=SC1091
+source /etc/usenet-dl/tunnel.env || { echo "keine Mullvad-Konfiguration" >&2; exit 1; }
+
+if mountpoint -q /mnt/sigma; then
+    install -d -o "$ME" -g "$ME" -m 0700 /mnt/sigma/logs
+    REPORT="/mnt/sigma/logs/usenet-selftest.txt"
+else
+    mkdir -p /run/usenet-dl
+    REPORT="/run/usenet-dl/selftest.txt"
+fi
+: > "$REPORT"
+chown "$ME" "$REPORT"
+
+log()  { echo "$*" | tee -a "$REPORT"; }
+pass() { log "PASS  $1"; }
+fail() { log "FAIL  $1"; FAILED=1; }
+skip() { log "SKIP  $1"; SKIPPED=1; }
+
+NET_WAS_ACTIVE=no
+systemctl is-active -q usenet-net.service && NET_WAS_ACTIVE=yes
+DL_WAS_ACTIVE=no
+systemctl is-active -q usenet-dl.service && DL_WAS_ACTIVE=yes
+
+cleanup() {
+    local p
+    for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null; done
+    if [[ -e "/run/netns/$NS" ]]; then
+        "$HELPER" rules | ip netns exec "$NS" nft -f - 2>/dev/null
+    fi
+    if [[ "$DL_WAS_ACTIVE" == no ]]; then
+        systemctl stop usenet-web.socket usenet-web.service usenet-dl.service 2>/dev/null
+    fi
+    [[ "$NET_WAS_ACTIVE" == no ]] && systemctl stop usenet-net.service 2>/dev/null
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+in_ns() { ip netns exec "$NS" runuser -u "$ME" -- env HOME=/tmp timeout 30 "$@"; }
+
+TCP_PROBE='
+import socket, sys
+socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=8).close()'
+
+DNS_PROBE='
+import socket, sys
+query = bytes.fromhex("123401000001000000000000") + b"\x06google\x03com\x00" + bytes.fromhex("00010001")
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.settimeout(5)
+s.sendto(query, (sys.argv[1], 53))
+s.recv(512)'
+
+must_fail() {
+    local desc="$1" rc; shift
+    "$@" >/dev/null 2>&1; rc=$?
+    case "$rc" in
+        0)               fail "$desc (kam durch)" ;;
+        124|125|126|127) fail "$desc (Test konnte nicht laufen, Code $rc)" ;;
+        *)               pass "$desc" ;;
+    esac
+}
+
+log "usenet-selftest $(date -Is)"
+
+MAIN_DEV="$(ip route get "$ENDPOINT_IP" | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)"
+[[ -n "$MAIN_DEV" ]] || { fail "keine Route zum Mullvad-Server"; exit 1; }
+tcpdump -i "$MAIN_DEV" -nn -U -Z root -s 512 -w "$WORK/out.pcap" -Q out 'not arp' 2>/dev/null &
+PIDS+=($!)
+sleep 2
+
+log "--- Tunnel"
+systemctl start usenet-net.service || { fail "usenet-net startet nicht"; journalctl -u usenet-net.service -n 15 --no-pager >> "$REPORT" 2>&1; exit 1; }
+# Captured first: with pipefail, grep -q would end the pipe early and count as failure.
+tunnel_up() { [[ "$("$HELPER" status)" == *tunnel=up* ]]; }
+for _ in $(seq 1 15); do
+    tunnel_up && break
+    sleep 1
+done
+tunnel_up && pass "Tunnel hat Handshake" || fail "Tunnel hat keinen Handshake"
+
+links="$(ip -n "$NS" -br link | awk '{print $1}' | sort | tr '\n' ' ')"
+[[ "$links" == "lo usenet0 " ]] && pass "Namespace hat nur lo und den Tunnel" || fail "Namespace hat weitere Schnittstellen: $links"
+[[ ! -e "/sys/class/net/$IFACE" ]] && pass "Tunnel ist im Hauptsystem nicht sichtbar" || fail "Tunnel liegt im Hauptsystem"
+[[ "$(ip -n "$NS" route show default)" == "default dev $IFACE"* ]] && pass "Einzige Standardroute läuft über den Tunnel" || fail "Standardroute falsch"
+[[ -z "$(ip -n "$NS" -6 address show scope global)" ]] && pass "Keine IPv6-Adresse im Namespace" || fail "IPv6-Adresse im Namespace"
+
+log "--- Erlaubt"
+NEWS_IP="$(in_ns getent ahostsv4 "$NEWS_HOST" 2>/dev/null | awk 'NR==1 {print $1}')"
+[[ -n "$NEWS_IP" ]] && pass "Providername wird über Mullvad aufgelöst" || fail "Providername nicht auflösbar"
+if [[ -n "$NEWS_IP" ]]; then
+    in_ns python3 -I -c "$TCP_PROBE" "$NEWS_IP" 563 >/dev/null 2>&1 && pass "Provider auf Port 563 erreichbar" || fail "Provider auf Port 563 nicht erreichbar"
+fi
+
+# Temporary test rule: asks Mullvad itself whether the namespace exits through Mullvad.
+MV_IP="$(in_ns getent ahostsv4 am.i.mullvad.net 2>/dev/null | awk 'NR==1 {print $1}')"
+if [[ -n "$MV_IP" ]]; then
+    ip netns exec "$NS" nft insert rule inet "$NS" output oifname "$IFACE" ip daddr "$MV_IP" tcp dport 443 accept
+    verdict="$(in_ns curl -fsS --max-time 15 https://am.i.mullvad.net/json 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("mullvad_exit_ip"))' 2>/dev/null)"
+    "$HELPER" rules | ip netns exec "$NS" nft -f -
+    [[ "$verdict" == "True" ]] && pass "Mullvad bestätigt den Exit" || fail "Mullvad bestätigt den Exit nicht"
+    must_fail "Testregel wieder entfernt, Mullvad auf 443 gesperrt" in_ns python3 -I -c "$TCP_PROBE" "$MV_IP" 443
+else
+    fail "am.i.mullvad.net nicht auflösbar"
+fi
+
+log "--- Muss blockiert sein"
+[[ -n "$NEWS_IP" ]] && must_fail "Provider auf Port 443" in_ns python3 -I -c "$TCP_PROBE" "$NEWS_IP" 443
+must_fail "1.1.1.1 auf Port 443"            in_ns python3 -I -c "$TCP_PROBE" 1.1.1.1 443
+must_fail "DNS direkt an 1.1.1.1"           in_ns python3 -I -c "$DNS_PROBE" 1.1.1.1
+must_fail "IPv6 nach außen"                 in_ns curl -6 -fsS --max-time 8 'https://[2606:4700:4700::1111]'
+must_fail "LAN-Router"                      in_ns python3 -I -c "$TCP_PROBE" 192.168.1.1 80
+must_fail "Pi im LAN"                       in_ns python3 -I -c "$TCP_PROBE" 192.168.1.12 8080
+must_fail "SSH des Desktops von innen"      in_ns python3 -I -c "$TCP_PROBE" 192.168.1.11 22
+
+log "--- Tunnel fällt aus"
+ip -n "$NS" link set "$IFACE" down
+[[ -n "$NEWS_IP" ]] && must_fail "Provider bei getrenntem Tunnel" in_ns python3 -I -c "$TCP_PROBE" "$NEWS_IP" 563
+must_fail "DNS bei getrenntem Tunnel" in_ns getent ahostsv4 example.org
+ip -n "$NS" link set "$IFACE" up
+ip -n "$NS" route replace default dev "$IFACE"
+
+log "--- Rest des Rechners"
+curl -4 -fsS --max-time 8 -o /dev/null https://1.1.1.1 && pass "Hauptsystem hat normal Netz" || fail "Hauptsystem hat kein Netz"
+
+log "--- NZBGet"
+if ! mountpoint -q /mnt/sigma; then
+    skip "NZBGet-Prüfungen: /mnt/sigma ist nicht eingehängt"
+elif systemctl start usenet-dl.service usenet-web.socket && sleep 3 && systemctl is-active -q usenet-dl.service; then
+    pass "NZBGet startet"
+    dl_pid="$(systemctl show -p MainPID --value usenet-dl.service)"
+    [[ "$(stat -Lc %i "/proc/$dl_pid/ns/net")" == "$(stat -Lc %i "/run/netns/$NS")" ]] && pass "NZBGet läuft im Namespace" || fail "NZBGet läuft nicht im Namespace"
+    [[ "$(awk '/^CapEff/ {print $2}' "/proc/$dl_pid/status")" == 0000000000000000 ]] && pass "NZBGet hat keine Sonderrechte" || fail "NZBGet hat Sonderrechte"
+    if [[ -e "/proc/$dl_pid/root/mnt/sigma/usenet/nzbget.conf" && ! -e "/proc/$dl_pid/root/mnt/hdd/DCIM" && ! -e "/proc/$dl_pid/root/mnt/stick" && ! -e "/proc/$dl_pid/root/mnt/sigma/logs" && ! -e "/proc/$dl_pid/root$HOME_DIR/.bashrc" ]]; then
+        pass "NZBGet sieht nur seinen Ordner, nicht HDD, Stick und Home"
+    else
+        fail "NZBGet sieht mehr als seinen Ordner"
+    fi
+    for api in status config; do
+        code="$(curl -s --max-time 8 -o /dev/null -w '%{http_code}' "http://127.0.0.1:16789/jsonrpc/$api")"
+        [[ "$code" == "401" ]] && pass "API $api ohne Passwort gesperrt" || fail "API $api antwortet ohne Passwort ($code)"
+    done
+    code="$(curl -s --max-time 8 -o /dev/null -w '%{http_code}' -u nzbget:falsch http://127.0.0.1:16789/jsonrpc/status)"
+    [[ "$code" == "401" ]] && pass "API mit falschem Passwort gesperrt" || fail "API antwortet mit falschem Passwort ($code)"
+    code="$(curl -s --max-time 8 -o /dev/null -w '%{http_code}' -K - http://127.0.0.1:16789/jsonrpc/status <<<"user = \"nzbget:$(sed -n 's/^ControlPassword=//p' /mnt/sigma/usenet/nzbget.conf)\"")"
+    [[ "$code" == "200" ]] && pass "API mit richtigem Passwort erreichbar" || fail "API mit richtigem Passwort nicht erreichbar ($code)"
+    if [[ "$(ss -ltnH 'sport = :16789' | awk '{print $4}')" == "127.0.0.1:16789" ]] && ! ss -ltnH 'sport = :6789' | grep -q .; then
+        pass "Weboberfläche lauscht nur lokal"
+    else
+        fail "Weboberfläche lauscht nicht nur lokal"
+    fi
+else
+    fail "NZBGet startet nicht"
+    journalctl -u usenet-dl.service -n 15 --no-pager >> "$REPORT" 2>&1
+fi
+
+log "--- Paketmitschnitt der Netzwerkkarte"
+sleep 2
+for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
+PIDS=()
+sleep 1
+tunnel_packets="$(tcpdump -nn -r "$WORK/out.pcap" "udp and dst host $ENDPOINT_IP and dst port $ENDPOINT_PORT" 2>/dev/null | wc -l)"
+[[ "$tunnel_packets" -gt 0 ]] && pass "Tunnel-Pakete gehen raus ($tunnel_packets)" || fail "Keine Tunnel-Pakete im Mitschnitt, Test nicht aussagekräftig"
+filter="tcp dst port 563 or dst host $DNS_IP"
+[[ -n "${NEWS_IP:-}" ]] && filter="$filter or dst host $NEWS_IP"
+[[ -n "${MV_IP:-}" ]] && filter="$filter or dst host $MV_IP"
+leaks="$(tcpdump -nn -r "$WORK/out.pcap" "$filter" 2>/dev/null | wc -l)"
+[[ "$leaks" -eq 0 ]] && pass "Kein Download-Verkehr am Tunnel vorbei" || { fail "$leaks Pakete am Tunnel vorbei"; tcpdump -nn -r "$WORK/out.pcap" "$filter" 2>/dev/null | head -20 >> "$REPORT"; }
+if tcpdump -nn -A -r "$WORK/out.pcap" 'port 53 or port 5353 or port 5355' 2>/dev/null | grep -qiE 'frugalusenet|mullvad'; then
+    fail "Providername im normalen DNS gesehen"
+else
+    pass "Providername nicht im normalen DNS"
+fi
+
+if [[ $FAILED -ne 0 ]]; then
+    log "ERGEBNIS: FEHLGESCHLAGEN – nicht verwenden"
+elif [[ $SKIPPED -ne 0 ]]; then
+    log "ERGEBNIS: TEILWEISE BESTANDEN – NZBGet-Prüfungen fehlen noch"
+else
+    log "ERGEBNIS: ALLES BESTANDEN"
+fi
+log "Bericht: $REPORT"
+exit $FAILED

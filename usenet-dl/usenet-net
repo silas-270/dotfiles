@@ -1,0 +1,140 @@
+#!/bin/bash
+# usenet-net — privileged half of the Usenet download on the desktop.
+#
+# NZBGet runs in the network namespace "usenet". Its only way out is the WireGuard
+# interface; the encrypted UDP socket stays in the main namespace, because the
+# interface is created there and then moved. If the tunnel fails, there is no route
+# and no other interface, so nothing can leave. The rest of the machine stays normal.
+#
+# Inside the namespace: only NNTPS (563) and DNS to Mullvad's resolver. IPv6 is off.
+#
+# Usage: usenet-net up | down | on | off | status | rules
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+umask 022
+
+NS="usenet"
+IFACE="usenet0"
+CONF_DIR="/etc/usenet-dl"
+WG_CONF="$CONF_DIR/$IFACE.conf"
+TUNNEL_ENV="$CONF_DIR/tunnel.env"
+NNTPS_PORT="563"
+
+die() { echo "usenet-net: $*" >&2; exit 1; }
+
+load_env() {
+    [[ -r "$TUNNEL_ENV" ]] || die "keine Mullvad-Konfiguration – erst 'sudo usenet-import <config.conf>'"
+    # shellcheck disable=SC1090
+    source "$TUNNEL_ENV"
+    [[ -n "${ADDRESS:-}" && -n "${DNS_IP:-}" ]] || die "$TUNNEL_ENV ist unvollständig"
+}
+
+rules() {
+    cat <<EOF
+table inet $NS
+delete table inet $NS
+table inet $NS {
+    chain output {
+        type filter hook output priority filter; policy drop;
+        oifname "lo" accept
+        oifname "$IFACE" tcp dport $NNTPS_PORT accept
+        oifname "$IFACE" ip daddr $DNS_IP meta l4proto { tcp, udp } th dport 53 accept
+        counter reject with icmpx admin-prohibited
+    }
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iifname "lo" accept
+        ct state established,related accept
+        counter drop
+    }
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+        counter drop
+    }
+}
+EOF
+}
+
+handshake_age() {
+    local last
+    last="$(ip netns exec "$NS" wg show "$IFACE" latest-handshakes 2>/dev/null | awk '{print $2}' | head -1)"
+    [[ -n "$last" && "$last" -gt 0 ]] || return 1
+    echo $(( $(date +%s) - last ))
+}
+
+cmd_down() {
+    ip netns del "$NS" 2>/dev/null || true
+    ip link del "$IFACE" 2>/dev/null || true
+}
+
+cmd_up() {
+    load_env
+    cmd_down
+    # Order matters: the firewall exists before the namespace gets any interface.
+    ip netns add "$NS"
+    ip netns exec "$NS" sysctl -q net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1
+    ip -n "$NS" link set lo up
+    rules | ip netns exec "$NS" nft -f -
+
+    ip link add "$IFACE" type wireguard
+    wg setconf "$IFACE" <(wg-quick strip "$WG_CONF")
+    wg set "$IFACE" peer "$(wg show "$IFACE" peers | head -1)" persistent-keepalive 25
+    ip link set "$IFACE" netns "$NS"
+    ip -n "$NS" address add "$ADDRESS" dev "$IFACE"
+    ip -n "$NS" link set mtu 1420 up dev "$IFACE"
+    ip -n "$NS" route add default dev "$IFACE"
+
+    # WireGuard shakes hands on the first packet; a TCP attempt to the resolver sends one.
+    local _
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        ip netns exec "$NS" timeout 1 bash -c "exec 3<>/dev/tcp/$DNS_IP/53" 2>/dev/null || true
+        handshake_age >/dev/null && return 0
+        sleep 1
+    done
+    echo "usenet-net: noch kein Handshake mit Mullvad – alles bleibt blockiert, bis der Tunnel steht." >&2
+}
+
+cmd_on() {
+    mountpoint -q /mnt/sigma || die "/mnt/sigma ist nicht eingehängt"
+    systemctl start usenet-dl.service usenet-web.socket
+}
+
+cmd_off() {
+    systemctl stop usenet-web.socket usenet-web.service usenet-dl.service usenet-net.service
+}
+
+cmd_status() {
+    if [[ ! -e "/run/netns/$NS" ]]; then
+        echo "tunnel=down"
+    else
+        local age
+        if age="$(handshake_age)" && [[ "$age" -lt 180 ]]; then
+            echo "tunnel=up"
+            echo "handshake_age=$age"
+        else
+            echo "tunnel=down"
+        fi
+        ip netns exec "$NS" nft list chain inet "$NS" output 2>/dev/null \
+            | grep -oP 'counter packets \K[0-9]+' | head -1 | sed 's/^/blocked_out_packets=/' || true
+    fi
+    echo "client=$(systemctl is-active usenet-dl.service 2>/dev/null || true)"
+}
+
+case "${1:-}" in
+    rules)
+        DNS_IP="${DNS_IP:-}"
+        [[ -n "$DNS_IP" ]] || load_env
+        rules
+        exit 0 ;;
+esac
+
+[[ $EUID -eq 0 ]] || die "muss als root laufen"
+
+case "${1:-}" in
+    up)     cmd_up ;;
+    down)   cmd_down ;;
+    on)     cmd_on ;;
+    off)    cmd_off ;;
+    status) cmd_status ;;
+    *)      die "Benutzung: usenet-net up | down | on | off | status | rules" ;;
+esac

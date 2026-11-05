@@ -1,0 +1,30 @@
+#!/bin/bash
+# usenet-web — runs on the laptop: opens the desktop's NZBGet web UI in the browser.
+# Keeps an SSH tunnel open until Ctrl+C. Needs the laptop's VPN lock off.
+set -uo pipefail
+
+HOST="desktop"
+LOCAL_PORT="6789"
+REMOTE_PORT="16789"
+URL="http://127.0.0.1:$LOCAL_PORT"
+
+die() { echo "usenet-web: $*" >&2; exit 1; }
+
+if ! ssh -o ConnectTimeout=8 "$HOST" 'systemctl is-active -q usenet-dl.service'; then
+    die "NZBGet läuft nicht. Erst: ssh -t $HOST sigma unlock, dann ssh $HOST usenet on"
+fi
+
+ssh -N -o ExitOnForwardFailure=yes -L "127.0.0.1:$LOCAL_PORT:127.0.0.1:$REMOTE_PORT" "$HOST" &
+TUNNEL=$!
+trap 'kill "$TUNNEL" 2>/dev/null' EXIT INT TERM
+
+for _ in $(seq 1 50); do
+    kill -0 "$TUNNEL" 2>/dev/null || die "Tunnel konnte nicht starten, ist Port $LOCAL_PORT schon belegt?"
+    curl -s -m 1 -o /dev/null "$URL/" && break
+    sleep 0.2
+done
+
+xdg-open "$URL" >/dev/null 2>&1 &
+echo "NZBGet: $URL (Nutzer: nzbget, Passwort: ssh $HOST usenet web)"
+echo "Tunnel bleibt offen, Strg+C beendet ihn."
+wait "$TUNNEL"
