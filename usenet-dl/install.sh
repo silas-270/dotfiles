@@ -48,6 +48,7 @@ restorecon -R /usr/local/sbin /etc/sudoers.d /etc/systemd/system
 install -d -o "$SUDO_USER" -g "$SUDO_USER" -m 0755 "$USER_HOME/.local/bin"
 install -o "$SUDO_USER" -g "$SUDO_USER" -m 0755 usenet "$USER_HOME/.local/bin/usenet"
 install -o "$SUDO_USER" -g "$SUDO_USER" -m 0755 sigma "$USER_HOME/.local/bin/sigma"
+install -o "$SUDO_USER" -g "$SUDO_USER" -m 0755 hub-control "$USER_HOME/.local/bin/hub-control"
 
 # idle-shutdown cannot see connections in the namespace; count a running download as use.
 python3 -I - /usr/local/sbin/idle-shutdown "$USER_HOME/idle-shutdown/idle-shutdown" <<'PY'

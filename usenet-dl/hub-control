@@ -1,0 +1,27 @@
+#!/bin/bash
+# hub-control — what the Pi's hub may do on the desktop. Forced command of its SSH key, so
+# the action comes from SSH_ORIGINAL_COMMAND. The passphrase arrives on stdin, never as an
+# argument. Exit code 2 from unlock means the passphrase was wrong.
+set -uo pipefail
+
+BIN="$HOME/.local/bin"
+
+case "${SSH_ORIGINAL_COMMAND:-}" in
+    status)
+        sigma=locked
+        mountpoint -q /mnt/sigma && sigma=unlocked
+        usenet=off
+        systemctl is-active -q usenet-dl.service && usenet=on
+        echo "sigma=$sigma usenet=$usenet" ;;
+    unlock)     exec "$BIN/sigma" unlock ;;
+    lock)       exec "$BIN/sigma" lock ;;
+    usenet-on)  exec "$BIN/usenet" on ;;
+    usenet-off) exec "$BIN/usenet" off ;;
+    nzbget-login)
+        conf=/mnt/sigma/usenet/nzbget.conf
+        sed -n 's/^ControlUsername=//p' "$conf"
+        sed -n 's/^ControlPassword=//p' "$conf" ;;
+    *)
+        echo "hub-control: unknown action" >&2
+        exit 64 ;;
+esac
