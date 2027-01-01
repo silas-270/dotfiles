@@ -3,13 +3,87 @@ use crate::render::BarText;
 use shell_common::font::FontCache;
 use shell_common::theme::ThemeConfig;
 use tiny_skia::PixmapMut;
-use std::sync::Mutex;
-use std::time::{Instant, Duration};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-static LAST_CHANGE: Mutex<Option<Instant>> = Mutex::new(None);
-static LAST_PCT: Mutex<u32> = Mutex::new(u32::MAX);
-static LAST_MUTED: Mutex<bool> = Mutex::new(false);
+/// Fallback for changes nobody announces (headphone buttons, pavucontrol).
+/// The volume keys and the control center send `volume_update` instead.
+const POLL_INTERVAL: Duration = Duration::from_secs(3);
+/// How long the percentage stays visible after a change.
+const SHOW_DURATION: Duration = Duration::from_millis(1500);
+
+#[derive(Clone, Copy, Default)]
+struct Snapshot {
+    pct: u32,
+    muted: bool,
+    show_pct: bool,
+}
+
+static STATE: Mutex<Snapshot> = Mutex::new(Snapshot { pct: 0, muted: false, show_pct: false });
+static REFRESH: OnceLock<Sender<()>> = OnceLock::new();
 static SHOW_PERCENT: Mutex<bool> = Mutex::new(false);
+
+fn read_volume() -> (u32, bool) {
+    let (vol, muted) = get_volume_and_mute();
+    ((vol * 100.0).round() as u32, muted)
+}
+
+/// Starts the thread that owns all volume reads, so `wpctl` never runs in the
+/// render path. `redraw` is called whenever the module has to look different.
+pub fn start(redraw: impl Fn() + Send + 'static) {
+    let (tx, rx) = channel();
+    if REFRESH.set(tx).is_err() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let (pct, muted) = read_volume();
+        *STATE.lock().unwrap() = Snapshot { pct, muted, show_pct: false };
+        redraw();
+
+        let mut next_poll = Instant::now() + POLL_INTERVAL;
+        let mut hide_at: Option<Instant> = None;
+        loop {
+            let wake = hide_at.map_or(next_poll, |h| h.min(next_poll));
+            let requested = match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
+                Ok(()) => {
+                    // A held key queues several requests; one read covers them.
+                    while rx.try_recv().is_ok() {}
+                    true
+                }
+                Err(RecvTimeoutError::Timeout) => false,
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
+
+            let mut changed = false;
+            if requested || Instant::now() >= next_poll {
+                let (pct, muted) = read_volume();
+                next_poll = Instant::now() + POLL_INTERVAL;
+                let mut state = STATE.lock().unwrap();
+                if (state.pct, state.muted) != (pct, muted) {
+                    *state = Snapshot { pct, muted, show_pct: true };
+                    hide_at = Some(Instant::now() + SHOW_DURATION);
+                    changed = true;
+                }
+            }
+            if hide_at.is_some_and(|h| Instant::now() >= h) {
+                hide_at = None;
+                STATE.lock().unwrap().show_pct = false;
+                changed = true;
+            }
+            if changed {
+                redraw();
+            }
+        }
+    });
+}
+
+/// Reads the volume right away (socket message `volume_update`).
+pub fn refresh() {
+    if let Some(tx) = REFRESH.get() {
+        let _ = tx.send(());
+    }
+}
 
 pub fn render_volume(
     pixmap: &mut PixmapMut,
@@ -19,29 +93,8 @@ pub fn render_volume(
     top_y: f32,
     font_size: f32,
 ) -> f32 {
-    let (vol, muted) = get_volume_and_mute();
-    let pct = (vol * 100.0).round() as u32;
-
-    // Read manual toggle (separate, immediately-released lock)
-    let manual = *SHOW_PERCENT.lock().unwrap();
-
-    // Track auto-show when volume/mute changes
-    let auto_show = {
-        let prev_pct = *LAST_PCT.lock().unwrap();
-        let prev_muted = *LAST_MUTED.lock().unwrap();
-        if prev_pct != pct || prev_muted != muted {
-            *LAST_PCT.lock().unwrap() = pct;
-            *LAST_MUTED.lock().unwrap() = muted;
-            *LAST_CHANGE.lock().unwrap() = Some(Instant::now());
-            true
-        } else {
-            LAST_CHANGE.lock().unwrap()
-                .map(|t| t.elapsed() < Duration::from_millis(1500))
-                .unwrap_or(false)
-        }
-    };
-
-    let show_pct = manual || auto_show;
+    let Snapshot { pct, muted, show_pct } = *STATE.lock().unwrap();
+    let show_pct = show_pct || *SHOW_PERCENT.lock().unwrap();
 
     let icon = if muted {
         "󰝟"

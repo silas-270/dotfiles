@@ -54,6 +54,7 @@ use wayland_client::{
     Connection, QueueHandle,
 };
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
@@ -124,6 +125,9 @@ pub enum DragState {
     MediaSeek,
 }
 
+/// Mirrors `ControlCenter::visible` for the sync thread.
+static PANEL_VISIBLE: AtomicBool = AtomicBool::new(false);
+
 struct ControlCenter {
     registry_state: RegistryState,
     seat_state: SeatState,
@@ -190,6 +194,7 @@ impl ControlCenter {
         self.theme = ThemeConfig::load();
         eprintln!("[CC] Showing panel surface!");
         self.visible = true;
+        PANEL_VISIBLE.store(true, Ordering::Relaxed);
         self.needs_draw = true;
 
         let output = self.output_state.outputs().next();
@@ -213,7 +218,8 @@ impl ControlCenter {
         // the compositor to refocus the pointer.
         let waybar_h: i32 = 50;
         if let Ok(region) = Region::new(&self.compositor_state) {
-            region.add(0, waybar_h, 1920, 1080 - waybar_h);
+            // Clipped to the surface, so this fits every monitor size.
+            region.add(0, waybar_h, i32::MAX / 2, i32::MAX / 2);
             backdrop_layer.wl_surface().set_input_region(Some(region.wl_region()));
         }
 
@@ -257,6 +263,7 @@ impl ControlCenter {
         }
         eprintln!("[CC] Hiding panel surface!");
         self.visible = false;
+        PANEL_VISIBLE.store(false, Ordering::Relaxed);
         self.backdrop_pressed = false;
 
         self.panel_surface = None;
@@ -692,6 +699,13 @@ impl ControlCenter {
             loop {
             std::thread::sleep(Duration::from_millis(500));
 
+            // Each round forks nmcli, wpctl, playerctl and hyprctl. Nobody sees
+            // the result while the panel is hidden, and showing it triggers
+            // immediate_sync() anyway.
+            if !PANEL_VISIBLE.load(Ordering::Relaxed) {
+                continue;
+            }
+
             let net = api::connectivity::poll_net();
 
             // Bluetooth needs up to three bluetoothctl forks; poll it every
@@ -764,6 +778,7 @@ impl LayerShellHandler for ControlCenter {
             if panel.wl_surface() == layer.wl_surface() {
                 self.panel_surface = None;
                 self.visible = false;
+                PANEL_VISIBLE.store(false, Ordering::Relaxed);
             }
         }
         if let Some(ref backdrop) = self.backdrop_surface {

@@ -62,8 +62,8 @@ pub struct MediaState {
 
 // ── Query caches ────────────────────────────────────────────────────────────
 
-static STATUS_CACHE: Mutex<Option<(Instant, PlaybackStatus)>> = Mutex::new(None);
-static METADATA_CACHE: Mutex<Option<(Instant, MediaMetadata)>> = Mutex::new(None);
+/// Status and metadata come from one `playerctl` call, so they share a cache.
+static PLAYER_CACHE: Mutex<Option<(Instant, (PlaybackStatus, MediaMetadata))>> = Mutex::new(None);
 
 /// Returns the cached value if it is younger than [`CACHE_TTL`], otherwise runs
 /// `fetch`, stores the result and returns it.
@@ -84,15 +84,12 @@ fn cached<T: Clone>(cache: &Mutex<Option<(Instant, T)>>, fetch: impl FnOnce() ->
     value
 }
 
-/// Drops both cached queries so the next call re-reads the player.
+/// Drops the cached query so the next call re-reads the player.
 ///
 /// Called after a transport command so the UI picks the new state up
 /// immediately instead of waiting out the TTL.
 pub fn invalidate_cache() {
-    if let Ok(mut g) = STATUS_CACHE.lock() {
-        *g = None;
-    }
-    if let Ok(mut g) = METADATA_CACHE.lock() {
+    if let Ok(mut g) = PLAYER_CACHE.lock() {
         *g = None;
     }
 }
@@ -101,21 +98,25 @@ pub fn invalidate_cache() {
 
 /// Returns the playback status of the active player.
 pub fn get_status() -> PlaybackStatus {
-    cached(&STATUS_CACHE, fetch_status)
+    cached(&PLAYER_CACHE, fetch_player).0
 }
 
 fn fetch_status() -> PlaybackStatus {
     if let Ok(output) = Command::new("playerctl").arg("status").output() {
         if output.status.success() {
-            return match String::from_utf8_lossy(&output.stdout).trim() {
-                "Playing" => PlaybackStatus::Playing,
-                "Paused" => PlaybackStatus::Paused,
-                "Stopped" => PlaybackStatus::Stopped,
-                _ => PlaybackStatus::None,
-            };
+            return parse_status(&String::from_utf8_lossy(&output.stdout));
         }
     }
     PlaybackStatus::None
+}
+
+fn parse_status(s: &str) -> PlaybackStatus {
+    match s.trim() {
+        "Playing" => PlaybackStatus::Playing,
+        "Paused" => PlaybackStatus::Paused,
+        "Stopped" => PlaybackStatus::Stopped,
+        _ => PlaybackStatus::None,
+    }
 }
 
 /// Returns metadata for the current track.
@@ -125,27 +126,35 @@ fn fetch_status() -> PlaybackStatus {
 /// common for local files played by mpv or VLC — title and artist are derived
 /// from the media URL's filename.
 pub fn get_metadata() -> MediaMetadata {
-    cached(&METADATA_CACHE, fetch_metadata)
+    cached(&PLAYER_CACHE, fetch_player).1
 }
 
-fn fetch_metadata() -> MediaMetadata {
+/// Reads status and metadata in one go.
+fn fetch_player() -> (PlaybackStatus, MediaMetadata) {
     let separator = "|||";
     let fmt = format!(
-        "{{{{title}}}}{}{{{{artist}}}}{}{{{{album}}}}{}{{{{mpris:length}}}}{}{{{{url}}}}{}{{{{xesam:url}}}}{}{{{{playerName}}}}",
-        separator, separator, separator, separator, separator, separator
+        "{{{{status}}}}{}{{{{title}}}}{}{{{{artist}}}}{}{{{{album}}}}{}{{{{mpris:length}}}}{}{{{{url}}}}{}{{{{xesam:url}}}}{}{{{{playerName}}}}",
+        separator, separator, separator, separator, separator, separator, separator
     );
 
     let Ok(output) = Command::new("playerctl").args(["metadata", "-f", &fmt]).output() else {
-        return MediaMetadata::default();
+        return (PlaybackStatus::None, MediaMetadata::default());
     };
     if !output.status.success() {
-        return MediaMetadata::default();
+        // A player without a track fails here but still has a status.
+        let no_player = String::from_utf8_lossy(&output.stderr).contains("No players found");
+        let status = if no_player { PlaybackStatus::None } else { fetch_status() };
+        return (status, MediaMetadata::default());
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let Some((status, stdout)) = stdout.split_once(separator) else {
+        return (fetch_status(), MediaMetadata::default());
+    };
+    let status = parse_status(status);
     let parts: Vec<&str> = stdout.trim_end().split(separator).collect();
     if parts.len() < 7 {
-        return MediaMetadata::default();
+        return (status, MediaMetadata::default());
     }
 
     let mut title = parts[0].trim().to_string();
@@ -196,12 +205,13 @@ fn fetch_metadata() -> MediaMetadata {
         };
     }
 
-    MediaMetadata {
+    let metadata = MediaMetadata {
         title,
         artist,
         album,
         length_secs: length_us / 1_000_000.0,
-    }
+    };
+    (status, metadata)
 }
 
 /// Decodes a percent-encoded `file://` URL into a path.

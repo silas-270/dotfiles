@@ -1,0 +1,100 @@
+#!/bin/bash
+# chrome-anon — isolated Chrome profile for use inside the VPN lock.
+# - Starts only while the lock is on and the Mullvad tunnel is up
+# - Runs in group "vpnlock": the only group allowed to reach the allowlist proxy
+# - Own user-data-dir: no shared cookies/history/login with the normal Chrome
+# - Google sign-in disabled, third-party cookies blocked, cookies cleared on exit
+# - WebRTC cannot reveal local/WLAN IPs, QUIC off (the proxy is TCP only)
+# - Timezone matches the configured Mullvad server
+set -uo pipefail
+
+SIGMA="/mnt/vault/Sigma"
+DATA_DIR="$SIGMA/chrome/profile"
+CHROME_HOME="$SIGMA/chrome/home"
+DOWNLOADS="$SIGMA/downloads"
+CHROME="/usr/bin/google-chrome-stable"
+PROXY="http://127.0.0.1:8899"
+TZ_FILE="/etc/vpnlock/timezone"
+
+die() { notify-send -u critical "chrome-anon" "$*" 2>/dev/null; echo "chrome-anon: $*" >&2; exit 1; }
+
+# Nothing of this browser may end up on the normal disk.
+mountpoint -q /mnt/vault || die "Vault ist nicht eingehängt"
+
+# 1. Only with lock + tunnel
+st="$(sudo -n /usr/local/bin/vpnlock-root status 2>/dev/null)" || die "VPN-Lock-Status nicht lesbar"
+grep -q '^lock=on' <<<"$st"   || die "VPN-Lock ist AUS – erst 'vpnlock on'"
+grep -q '^tunnel=up' <<<"$st" || die "Mullvad-Tunnel ist nicht verbunden"
+
+# 2. Timezone of the Mullvad server; refuse rather than leak the real one
+TZ_EXIT="$(cat "$TZ_FILE" 2>/dev/null)"
+[[ -n "$TZ_EXIT" && -e "/usr/share/zoneinfo/$TZ_EXIT" ]] || die "Zeitzone fehlt – Abbruch, damit keine echte Zeitzone leakt"
+
+# 3. First run: seed the profile
+if [[ ! -d "$DATA_DIR/Default" ]]; then
+    mkdir -p "$DATA_DIR/Default"
+    chmod 700 "$DATA_DIR"
+    cat > "$DATA_DIR/Default/Preferences" <<'EOF'
+{
+  "browser": { "has_seen_welcome_page": true },
+  "signin": { "allowed": false, "allowed_on_next_startup": false },
+  "profile": {
+    "cookie_controls_mode": 1,
+    "block_third_party_cookies": true,
+    "default_content_setting_values": { "cookies": 4 },
+    "password_manager_enabled": false
+  },
+  "credentials_enable_service": false,
+  "autofill": { "profile_enabled": false, "credit_card_enabled": false },
+  "webrtc": { "ip_handling_policy": "disable_non_proxied_udp", "multiple_routes_enabled": false, "nonproxied_udp_enabled": false },
+  "search": { "suggest_enabled": false },
+  "alternate_error_pages": { "enabled": false },
+  "privacy_sandbox": { "m1": { "topics_enabled": false, "fledge_enabled": false, "ad_measurement_enabled": false } },
+  "intl": { "accept_languages": "en-US,en" }
+}
+EOF
+fi
+
+# 4. Launch (checks above print to the terminal; Chrome itself runs detached)
+LOG="$SIGMA/logs/chrome-anon.log"
+mkdir -p "$CHROME_HOME" "$DOWNLOADS"
+if pgrep -f -- "--user-data-dir=$DATA_DIR" >/dev/null; then
+    echo "chrome-anon läuft bereits – neues Fenster wird geöffnet."
+else
+    echo "chrome-anon startet (Zeitzone: $TZ_EXIT, Log: $LOG)"
+    # Downloads go to the vault; Chrome rewrites this file, so set it on every start.
+    python3 -I - "$DATA_DIR/Default/Preferences" "$DOWNLOADS" <<'PY' || die "Profil konnte nicht vorbereitet werden"
+import json, sys
+path, downloads = sys.argv[1:3]
+with open(path) as f:
+    prefs = json.load(f)
+prefs.setdefault("download", {}).update(default_directory=downloads, prompt_for_download=False)
+prefs.setdefault("savefile", {})["default_directory"] = downloads
+with open(path, "w") as f:
+    json.dump(prefs, f)
+PY
+fi
+
+# HOME and XDG dirs too, so GTK and Chrome leave no recent files or caches in the real home.
+args=(
+    env
+    HOME="$CHROME_HOME"
+    XDG_CONFIG_HOME="$CHROME_HOME/.config"
+    XDG_CACHE_HOME="$CHROME_HOME/.cache"
+    XDG_DATA_HOME="$CHROME_HOME/.local/share"
+    XDG_STATE_HOME="$CHROME_HOME/.local/state"
+    "$CHROME"
+    --user-data-dir="$DATA_DIR"
+    --class=chrome-anon
+    --no-first-run
+    --no-default-browser-check
+    --lang=en-US
+    --proxy-server="$PROXY"
+    --disable-quic
+    --force-webrtc-ip-handling-policy=disable_non_proxied_udp
+    --disable-background-networking
+    --disable-sync
+    "$@"
+)
+printf -v cmd '%q ' "${args[@]}"
+TZ="$TZ_EXIT" newgrp vpnlock -c "setsid -f $cmd >>$(printf '%q' "$LOG") 2>&1 </dev/null"

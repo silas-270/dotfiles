@@ -5,6 +5,7 @@
 #   usenet off      stop NZBGet and tunnel
 #   usenet status   tunnel and client state
 #   usenet web      how to open the web UI from the laptop, with its login
+#   usenet autooff [on|off]  power off once the queue has run empty (once, until the next boot)
 set -uo pipefail
 
 HELPER="/usr/local/sbin/usenet-net"
@@ -14,11 +15,12 @@ case "${1:-}" in
     on)     sudo -n "$HELPER" on ;;
     off)    sudo -n "$HELPER" off ;;
     status) sudo -n "$HELPER" status ;;
+    autooff) sudo -n "$HELPER" autooff "${2:-on}" ;;
     web)
         echo "Auf dem Laptop: ssh -N -L 6789:127.0.0.1:16789 desktop"
         echo "Dann öffnen:    http://127.0.0.1:6789"
         echo "Nutzer:         nzbget"
         echo "Passwort:       $(sed -n 's/^ControlPassword=//p' "$CONF")" ;;
     *)
-        echo "Benutzung: usenet on | off | status | web" >&2; exit 2 ;;
+        echo "Benutzung: usenet on | off | status | web | autooff [on|off]" >&2; exit 2 ;;
 esac

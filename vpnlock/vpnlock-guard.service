@@ -1,0 +1,14 @@
+[Unit]
+Description=vpnlock guard: anon programs may only use the tunnel
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/vpnlock-root guard
+
+[Install]
+WantedBy=multi-user.target

@@ -26,6 +26,8 @@ pub struct ThemeConfig {
     pub cc_border: Color,
     pub warning: Color,
     pub danger: Color,
+    /// Terminal background; launch-splash tints its glass with it like kitty.
+    pub term_bg: Color,
 }
 
 impl Default for ThemeConfig {
@@ -43,6 +45,7 @@ impl Default for ThemeConfig {
             cc_border: Color::TRANSPARENT,
             warning: Color::from_rgba(255.0 / 255.0, 152.0 / 255.0, 0.0, 1.0).unwrap(),
             danger: Color::from_rgba(231.0 / 255.0, 76.0 / 255.0, 60.0 / 255.0, 1.0).unwrap(),
+            term_bg: Color::from_rgba(30.0 / 255.0, 19.0 / 255.0, 13.0 / 255.0, 1.0).unwrap(),
         }
     }
 }
@@ -117,6 +120,9 @@ impl ThemeConfig {
         }
         if let Some(val) = get(&["danger"]) {
             self.danger = val;
+        }
+        if let Some(val) = get(&["term_bg"]) {
+            self.term_bg = val;
         }
     }
 }

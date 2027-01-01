@@ -24,8 +24,8 @@ window {
 }
 
 mainbox {
-    children:         [ listview ];
-    spacing:          0px;
+    children:         [ listview, message ];
+    spacing:          16px;
     padding:          0px;
 }
 
@@ -72,4 +72,15 @@ element-text {
     horizontal-align: 0.5;
     cursor:           inherit;
     expand:           true;
+}
+
+/* "[ ] keep windows", its colour comes from power-menu.sh */
+message {
+    padding:          0px;
+    border:           0px;
+}
+
+textbox {
+    font:             "JetBrainsMono Nerd Font 13";
+    horizontal-align: 0.5;
 }

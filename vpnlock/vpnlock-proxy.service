@@ -1,0 +1,23 @@
+[Unit]
+Description=vpnlock allowlist proxy
+# Started and stopped only by vpnlock-root; never enabled.
+
+[Service]
+Type=simple
+User=tinyproxy
+Group=tinyproxy
+ExecStart=/usr/bin/tinyproxy -d -c /etc/vpnlock/tinyproxy.conf
+# Own resolver view: glibc asks Mullvad's DNS directly, never systemd-resolved.
+BindReadOnlyPaths=/etc/vpnlock/resolv.conf:/etc/resolv.conf
+BindReadOnlyPaths=/etc/vpnlock/nsswitch.conf:/etc/nsswitch.conf
+# The log lives in tmpfs and disappears when the lock goes off.
+RuntimeDirectory=vpnlock-proxy
+RuntimeDirectoryMode=0750
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+Restart=on-failure
+RestartSec=1

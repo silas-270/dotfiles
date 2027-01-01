@@ -116,8 +116,11 @@ else
     nohup swaybg -c "#000000" >/dev/null 2>&1 &
 fi
 
-# 3. Reload Waybar, Rustbar & Hyprland/Sway
+# 3. Reload Waybar, Kitty, Rustbar & Hyprland/Sway
 killall -SIGUSR2 waybar 2>/dev/null || true
+
+# Kitty reads colors.conf only at startup; SIGUSR1 reloads it in running instances
+pkill -USR1 -x kitty 2>/dev/null || true
 
 # Restart Rustbar on Sway & Hyprland
 pkill -x rustbar 2>/dev/null || true
@@ -127,7 +130,7 @@ if [ ! -x "$RUSTBAR_BIN" ]; then
     RUSTBAR_BIN="$HOME/.config/dotfiles/hypr/scripts/target/release/rustbar"
 fi
 if [ -x "$RUSTBAR_BIN" ]; then
-    setsid "$RUSTBAR_BIN" >/dev/null 2>&1 &
+    setsid "$HOME/.config/dotfiles/hypr/scripts/keep-alive.sh" "$RUSTBAR_BIN" >/dev/null 2>&1 &
 fi
 
 if [ -n "$SWAYSOCK" ]; then

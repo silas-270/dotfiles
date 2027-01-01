@@ -1,0 +1,2 @@
+# VPN lock: only these commands, nothing else. vpnlock-root validates the domain argument.
+silas270 ALL=(root) NOPASSWD: /usr/local/bin/vpnlock-root on, /usr/local/bin/vpnlock-root off, /usr/local/bin/vpnlock-root status, /usr/local/bin/vpnlock-root blocked, /usr/local/bin/vpnlock-root allow *, /usr/local/bin/vpnlock-root dl-start, /usr/local/bin/vpnlock-root dl-stop, /usr/local/bin/vpnlock-selftest

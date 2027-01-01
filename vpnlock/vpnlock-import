@@ -1,0 +1,74 @@
+#!/bin/bash
+# vpnlock-import — installs a Mullvad WireGuard config for the VPN lock.
+# Usage: sudo vpnlock-import <config.conf> <timezone, e.g. Europe/Zurich>
+#
+# The config stays root-only. This script never prints the private key.
+# The source file is deleted after a successful import.
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+umask 077
+
+die() { echo "vpnlock-import: $*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || die "bitte mit sudo ausführen"
+[[ $# -eq 2 ]] || die "Benutzung: sudo vpnlock-import <config.conf> <Zeitzone>"
+SRC="$1"; TZ_NAME="$2"
+CONF_DIR="/etc/vpnlock"
+
+[[ -f "$SRC" ]] || die "Datei nicht gefunden: $SRC"
+[[ "$TZ_NAME" =~ ^[A-Za-z_]+(/[A-Za-z_+-]+)+$ && -f "/usr/share/zoneinfo/$TZ_NAME" ]] || die "unbekannte Zeitzone: $TZ_NAME"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# Validates the config and writes only the non-secret values to tunnel.env.
+python3 -I - "$SRC" "$TMP/tunnel.env" <<'PY'
+import configparser, ipaddress, sys
+
+def fail(msg):
+    sys.exit(f"vpnlock-import: {msg}")
+
+cp = configparser.ConfigParser(strict=False, interpolation=None)
+cp.optionxform = str
+try:
+    cp.read(sys.argv[1])
+    iface, peer = cp["Interface"], cp["Peer"]
+    private_key, public_key = iface["PrivateKey"], peer["PublicKey"]
+    addresses, dns, endpoint = iface["Address"], iface["DNS"], peer["Endpoint"]
+except (KeyError, configparser.Error):
+    fail("keine gültige WireGuard-Konfiguration (Abschnitt oder Feld fehlt)")
+
+if not private_key.strip() or not public_key.strip():
+    fail("Schlüssel fehlt")
+
+address = next((a.strip() for a in addresses.split(",")
+                if ipaddress.ip_interface(a.strip()).version == 4), None)
+dns_ip = next((d.strip() for d in dns.split(",")
+               if ipaddress.ip_address(d.strip()).version == 4), None)
+if not address or not dns_ip:
+    fail("IPv4-Adresse oder IPv4-DNS fehlt")
+
+host, sep, port = endpoint.strip().rpartition(":")
+try:
+    endpoint_ip = ipaddress.IPv4Address(host)
+except ValueError:
+    fail("Endpoint muss eine IPv4-Adresse sein, kein Hostname")
+if not sep or not port.isdigit() or not 0 < int(port) < 65536:
+    fail("ungültiger Endpoint-Port")
+
+with open(sys.argv[2], "w") as f:
+    f.write(f"ADDRESS={address}\nDNS_IP={dns_ip}\nENDPOINT_IP={endpoint_ip}\nENDPOINT_PORT={port}\n")
+PY
+
+install -d -o root -g root -m 0755 "$CONF_DIR"
+install -o root -g root -m 0600 "$SRC" "$CONF_DIR/vpnlock0.conf"
+install -o root -g root -m 0644 "$TMP/tunnel.env" "$CONF_DIR/tunnel.env"
+( umask 022; echo "$TZ_NAME" > "$CONF_DIR/timezone" )
+
+# shellcheck disable=SC1091
+source "$CONF_DIR/tunnel.env"
+( umask 022; echo "nameserver $DNS_IP" > "$CONF_DIR/resolv.conf" )
+
+rm -f -- "$SRC"
+
+echo "Importiert. Server: $ENDPOINT_IP:$ENDPOINT_PORT, DNS: $DNS_IP, Zeitzone: $TZ_NAME"
+echo "Die Quelldatei wurde gelöscht."

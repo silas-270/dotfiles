@@ -1,0 +1,262 @@
+#!/bin/bash
+# vpnlock-root — privileged half of the VPN lock.
+#
+# While the lock is on, the machine may only send:
+#   physical NIC : encrypted WireGuard packets to the one Mullvad server, DHCP
+#   tunnel       : the allowlist proxy (HTTPS + DNS to Mullvad's resolver) and
+#                  the Usenet client (NNTPS port 563 + DNS to Mullvad's resolver)
+#   loopback     : everything, but the proxy port only for group "vpnlock"
+# IPv6 and forwarding are dropped entirely. If the tunnel fails, nothing can
+# leave: there is no fallback route and no rule for it.
+#
+# The separate table "vpnlock_guard" is loaded at boot and stays loaded while
+# the lock is off: groups "vpnlock" and "vpnlock-dl" and the proxy user can never
+# use another interface than the tunnel.
+#
+# Usage: vpnlock-root on | off | status | allow <domain> | blocked | guard | dl-start | dl-stop
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+umask 022
+
+TABLE="vpnlock"
+GUARD_TABLE="vpnlock_guard"
+IFACE="vpnlock0"
+FWMARK="0x4d564c"
+ROUTE_TABLE="51888"
+RULE_PRIO="100"
+GROUP="vpnlock"
+DL_GROUP="vpnlock-dl"
+DL_UNIT="vpnlock-dl.service"
+NNTPS_PORT="563"
+PROXY_USER="tinyproxy"
+PROXY_PORT="8899"
+PROXY_UNIT="vpnlock-proxy.service"
+PROXY_LOG="/run/vpnlock-proxy/tinyproxy.log"
+CONF_DIR="/etc/vpnlock"
+WG_CONF="$CONF_DIR/vpnlock0.conf"
+TUNNEL_ENV="$CONF_DIR/tunnel.env"
+ALLOWLIST="$CONF_DIR/allowlist"
+STATE_DIR="/run/vpnlock"
+STATE_FILE="$STATE_DIR/active"
+RULES_STAMP="$STATE_DIR/rules-loaded"
+
+die() { echo "vpnlock: $*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || die "muss als root laufen"
+
+table_active() { nft list table inet "$TABLE" >/dev/null 2>&1; }
+
+load_tunnel_env() {
+    [[ -r "$WG_CONF" && -r "$TUNNEL_ENV" ]] || die "keine Mullvad-Konfiguration – erst 'sudo vpnlock-import' ausführen"
+    # shellcheck disable=SC1090
+    source "$TUNNEL_ENV"
+    [[ -n "${ADDRESS:-}" && -n "${DNS_IP:-}" && -n "${ENDPOINT_IP:-}" && -n "${ENDPOINT_PORT:-}" ]] \
+        || die "$TUNNEL_ENV ist unvollständig"
+}
+
+ids() {
+    PROXY_UID="$(id -u "$PROXY_USER" 2>/dev/null)" || die "Nutzer $PROXY_USER fehlt"
+    GROUP_GID="$(getent group "$GROUP" | cut -d: -f3)"
+    [[ -n "$GROUP_GID" ]] || die "Gruppe $GROUP fehlt"
+    DL_GID="$(getent group "$DL_GROUP" | cut -d: -f3)"
+    [[ -n "$DL_GID" ]] || die "Gruppe $DL_GROUP fehlt"
+}
+
+load_rules() {
+    ids
+    nft -f - <<EOF
+table inet $TABLE
+delete table inet $TABLE
+table inet $TABLE {
+    chain output {
+        type filter hook output priority -10; policy drop;
+
+        # Loopback; only group $GROUP may talk to the proxy
+        oifname "lo" tcp dport $PROXY_PORT meta skgid != $GROUP_GID reject with tcp reset
+        oifname "lo" accept
+
+        # Physical NIC: encrypted tunnel packets to the one server, plus DHCP
+        oifname != "$IFACE" meta mark $FWMARK ip daddr $ENDPOINT_IP udp dport $ENDPOINT_PORT accept
+        oifname != "$IFACE" udp sport 68 udp dport 67 accept
+
+        # Tunnel: only the proxy, and only HTTPS and Mullvad's DNS
+        oifname "$IFACE" meta skuid $PROXY_UID tcp dport 443 accept
+        oifname "$IFACE" meta skuid $PROXY_UID ip daddr $DNS_IP meta l4proto { tcp, udp } th dport 53 accept
+
+        # Tunnel: only the Usenet client, and only NNTPS and Mullvad's DNS
+        oifname "$IFACE" meta skgid $DL_GID tcp dport $NNTPS_PORT accept
+        oifname "$IFACE" meta skgid $DL_GID ip daddr $DNS_IP meta l4proto { tcp, udp } th dport 53 accept
+
+        counter reject with icmpx admin-prohibited
+    }
+
+    chain input {
+        type filter hook input priority -10; policy drop;
+        iifname "lo" accept
+        ct state established,related accept
+        udp sport 67 udp dport 68 accept
+        counter drop
+    }
+
+    chain forward {
+        type filter hook forward priority -10; policy drop;
+        counter drop
+    }
+}
+EOF
+}
+
+tunnel_down() {
+    ip rule del priority "$RULE_PRIO" 2>/dev/null || true
+    ip route flush table "$ROUTE_TABLE" 2>/dev/null || true
+    ip link del "$IFACE" 2>/dev/null || true
+}
+
+tunnel_up() {
+    tunnel_down
+    ip link add "$IFACE" type wireguard
+    wg setconf "$IFACE" <(wg-quick strip "$WG_CONF")
+    wg set "$IFACE" fwmark "$FWMARK"
+    wg set "$IFACE" peer "$(wg show "$IFACE" peers | head -1)" persistent-keepalive 25
+    ip address add "$ADDRESS" dev "$IFACE"
+    ip link set mtu 1420 up dev "$IFACE"
+    ip route add default dev "$IFACE" table "$ROUTE_TABLE"
+    # Packets without the tunnel's mark always use the tunnel table.
+    ip rule add not fwmark "$FWMARK" table "$ROUTE_TABLE" priority "$RULE_PRIO"
+    sysctl -q net.ipv4.conf.all.src_valid_mark=1
+}
+
+stop_clients() {
+    pkill -TERM -G "$GROUP" 2>/dev/null || true
+    local _
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        pgrep -G "$GROUP" >/dev/null 2>&1 || return 0
+        sleep 0.5
+    done
+    pkill -KILL -G "$GROUP" 2>/dev/null || true
+}
+
+cmd_on() {
+    load_tunnel_env
+    [[ ! -e /sys/class/net/proton0 ]] || die "Proton ist noch verbunden – erst trennen"
+
+    # Order matters: block first, then tunnel, then proxy. On any failure the
+    # rules stay loaded and the machine stays locked.
+    load_rules
+    mkdir -p "$STATE_DIR"
+    chmod 755 "$STATE_DIR"
+    echo "active" > "$STATE_FILE"
+    chmod 644 "$STATE_FILE"
+    date +%s.%N > "$RULES_STAMP"
+
+    tunnel_up
+    systemctl restart "$PROXY_UNIT"
+    echo "VPN-Lock AN. Rest des Rechners ist offline."
+
+    local _
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        cmd_status | grep -q '^tunnel=up' && return 0
+        sleep 1
+    done
+    echo "Achtung: noch kein Handshake mit Mullvad – alles bleibt blockiert, bis der Tunnel steht."
+}
+
+cmd_off() {
+    # Order matters: the rules go last, so nothing still running gets out.
+    systemctl stop "$DL_UNIT" 2>/dev/null || true
+    stop_clients
+    systemctl stop "$PROXY_UNIT" 2>/dev/null || true
+    tunnel_down
+    if table_active; then
+        nft delete table inet "$TABLE"
+    fi
+    rm -f "$STATE_FILE" "$RULES_STAMP"
+    echo "VPN-Lock AUS – Verkehr läuft wieder normal."
+}
+
+cmd_status() {
+    if table_active; then
+        echo "lock=on"
+        nft list chain inet "$TABLE" output 2>/dev/null | grep -oP 'counter packets \K[0-9]+' | head -1 | sed 's/^/blocked_out_packets=/' || true
+    else
+        echo "lock=off"
+        rm -f "$STATE_FILE"
+    fi
+    if [[ ! -e "/sys/class/net/$IFACE" ]]; then
+        echo "tunnel=down"
+        return 0
+    fi
+    local last now
+    last="$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk '{print $2}' | head -1)"
+    now="$(date +%s)"
+    if [[ -n "$last" && "$last" -gt 0 && $((now - last)) -lt 180 ]]; then
+        echo "tunnel=up"
+        echo "handshake_age=$((now - last))"
+    else
+        echo "tunnel=down"
+    fi
+    return 0
+}
+
+cmd_allow() {
+    local domain="${1:-}"
+    domain="${domain,,}"
+    [[ "$domain" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
+        || die "ungültige Domain: $domain"
+    local entry="(^|\\.)${domain//./\\.}\$"
+    if grep -qxF -- "$entry" "$ALLOWLIST"; then
+        echo "$domain steht bereits auf der Liste."
+        return 0
+    fi
+    echo "$entry" >> "$ALLOWLIST"
+    if systemctl is-active -q "$PROXY_UNIT"; then
+        systemctl restart "$PROXY_UNIT"
+    fi
+    echo "$domain freigegeben (inklusive Subdomains)."
+}
+
+cmd_blocked() {
+    [[ -r "$PROXY_LOG" ]] || return 0
+    { grep -oP 'filtered (domain|url) "\K[^"]+' "$PROXY_LOG" || true; } | sed -E 's#^[a-z]+://##; s#[:/].*$##' | sort -u
+}
+
+cmd_guard() {
+    ids
+    nft -f - <<EOF
+table inet $GUARD_TABLE
+delete table inet $GUARD_TABLE
+table inet $GUARD_TABLE {
+    chain output {
+        type filter hook output priority -20; policy accept;
+        oifname { "lo", "$IFACE" } accept
+        # Encrypted tunnel packets can still carry the inner socket's owner.
+        # Only root can set this mark (SO_MARK needs CAP_NET_ADMIN).
+        meta mark $FWMARK accept
+        meta skgid $GROUP_GID counter reject with icmpx admin-prohibited
+        meta skgid $DL_GID counter reject with icmpx admin-prohibited
+        meta skuid $PROXY_UID counter reject with icmpx admin-prohibited
+    }
+}
+EOF
+}
+
+cmd_dl_start() {
+    table_active || die "VPN-Lock ist AUS – erst 'vpnlock on'"
+    cmd_status | grep -q '^tunnel=up' || die "Mullvad-Tunnel ist nicht verbunden"
+    systemctl start "$DL_UNIT"
+}
+
+cmd_dl_stop() {
+    systemctl stop "$DL_UNIT"
+}
+
+case "${1:-}" in
+    on)      cmd_on ;;
+    off)     cmd_off ;;
+    status)  cmd_status ;;
+    allow)   cmd_allow "${2:-}" ;;
+    blocked) cmd_blocked ;;
+    guard)   cmd_guard ;;
+    dl-start) cmd_dl_start ;;
+    dl-stop)  cmd_dl_stop ;;
+    *)       die "Benutzung: vpnlock-root on | off | status | allow <domain> | blocked | guard | dl-start | dl-stop" ;;
+esac

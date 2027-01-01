@@ -25,7 +25,7 @@ pub fn render_bluetooth(
             None => "󰂱".to_string(),
         }
     } else {
-        "".to_string()
+        "󰂯".to_string()
     };
 
     font_cache.draw_gtk_box(

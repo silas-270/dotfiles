@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Gives Spotify the accent of the active theme instead of green.
+
+Only the green color values in the CSS inside xpui.spa are replaced; names,
+layout and JavaScript stay as they are. (Spicetify renames CSS classes, which
+breaks the layout of Spotify 1.2.96.)
+
+  spotify-accent           patch; run again after Spotify updates
+  spotify-accent --update  only if patched already (used by theme/apply.py)
+  spotify-accent --hook    only if not restored (used by the pacman hook)
+  spotify-accent restore   back to the original
+"""
+import getpass, hashlib, json, os, re, shutil, subprocess, sys, zipfile
+
+APPS = os.environ.get("SPOTIFY_APPS", "/opt/spotify/Apps")
+STATE = os.environ.get("SPOTIFY_ACCENT_STATE", os.path.expanduser("~/.local/state/spotify-accent"))
+COLORS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "theme/generated/colors.json")
+SPA, ORIGINAL, INFO = f"{APPS}/xpui.spa", f"{STATE}/xpui.spa", f"{STATE}/info.json"
+
+def digest(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+def install(source):
+    """Replaces xpui.spa in one step, so Spotify never sees half a file."""
+    os.chmod(source, 0o644)
+    os.replace(source, SPA)
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    if mode not in ("", "--update", "--hook", "restore"):
+        sys.exit(__doc__)
+    try:
+        with open(INFO, encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        info = {}
+    patched = bool(info) and digest(SPA) == info["sha"]
+    if mode == "--update" and not patched or mode == "--hook" and not info:
+        return
+    if mode == "restore":
+        if patched:
+            shutil.copyfile(ORIGINAL, SPA + ".new")
+            install(SPA + ".new")
+        if info:
+            os.remove(INFO)
+        print("Spotify is original. Restart it to see that.")
+        return
+
+    with open(COLORS, encoding="utf-8") as f:
+        data = json.load(f)
+    data = data.get("colors", data)
+    accent = data["accent"].lstrip("#").lower()
+    hover = data.get("accent_hover", accent).lstrip("#").lower()
+    press = "".join("%02x" % round(int(accent[i:i + 2], 16) * 0.8) for i in (0, 2, 4))
+    if not all(re.fullmatch("[0-9a-f]{6}", c) for c in (accent, hover, press)):
+        sys.exit(f"Unusable accent in {COLORS}")
+    if patched and info["colors"] == [accent, hover, press]:
+        return
+    greens = {"1ed760": accent, "1db954": accent, "3be477": hover, "1fdf64": hover,
+              "1abc54": press, "169c46": press, "107434": press}
+
+    if not os.access(APPS, os.W_OK):
+        print("Spotify's Apps folder belongs to root, sudo makes it yours:")
+        subprocess.run(["sudo", "chown", getpass.getuser(), APPS], check=True)
+    os.makedirs(STATE, exist_ok=True)
+    if not patched:  # fresh or updated Spotify
+        shutil.copyfile(SPA, ORIGINAL)
+    pattern = re.compile(rb"#(" + "|".join(greens).encode() + rb")", re.I)
+    new = SPA + ".new"
+    with zipfile.ZipFile(ORIGINAL) as old, zipfile.ZipFile(new, "w") as out:
+        for item in old.infolist():
+            content = old.read(item)
+            if item.filename.endswith(".css"):
+                content = pattern.sub(lambda m: b"#" + greens[m[1].decode().lower()].encode(), content)
+            out.writestr(item, content)
+    info = {"sha": digest(new), "colors": [accent, hover, press]}
+    with open(INFO, "w", encoding="utf-8") as f:
+        json.dump(info, f)
+    install(new)
+    print("Done. Restart Spotify to see it.")
+
+main()

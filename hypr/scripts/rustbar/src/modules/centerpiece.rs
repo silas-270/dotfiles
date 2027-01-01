@@ -12,7 +12,13 @@ use shell_common::paths;
 const ANIM_DURATION: Duration = Duration::from_millis(220);
 const MESSAGE_DURATION: Duration = Duration::from_secs(1);
 const TRACK_CHANGE_TITLE_DURATION: Duration = Duration::from_millis(1500);
-const POSITION_POLL_INTERVAL: Duration = Duration::from_millis(150);
+/// How often the locally extrapolated playback position is re-synced against the player
+/// (catches seeks, pauses and drift). Between syncs the position is advanced with a clock,
+/// so line changes are checked every tick without spawning `playerctl`.
+const POSITION_RESYNC_INTERVAL: Duration = Duration::from_millis(500);
+/// Lines are switched this far ahead of their timestamp so the slide animation has landed
+/// by the time the line is actually sung.
+const LYRIC_LEAD_SECS: f64 = 0.2;
 const LINE_SHIFT_PX: f32 = 22.0;
 const NOT_FOUND_MESSAGE: &str = "keine synced lyrics gefunden";
 
@@ -23,6 +29,25 @@ pub enum CenterpieceDisplay {
     /// Shown for TRACK_CHANGE_TITLE_DURATION right after a track change while lyrics mode is
     /// active, before switching (back) into Lyrics for the new track.
     TrackChangeTitle(String, Instant),
+}
+
+/// Last position reported by the player and when it was read; extrapolated while playing.
+struct PositionClock {
+    pos: f64,
+    at: Instant,
+    playing: bool,
+}
+
+impl PositionClock {
+    fn read() -> Option<Self> {
+        let pos = lyrics::get_position_secs()?;
+        let playing = matches!(media::get_status(), PlaybackStatus::Playing);
+        Some(Self { pos, at: Instant::now(), playing })
+    }
+
+    fn now(&self) -> f64 {
+        if self.playing { self.pos + self.at.elapsed().as_secs_f64() } else { self.pos }
+    }
 }
 
 struct LineAnim {
@@ -39,6 +64,7 @@ pub struct CenterpieceState {
     displayed_line_idx: Option<usize>,
     anim: Option<LineAnim>,
     last_position_check: Instant,
+    position: Option<PositionClock>,
     /// Lyrics result for the new track, fetched eagerly on track-change, applied once
     /// TrackChangeTitle's timer expires.
     pending_lyrics: Option<LyricsResult>,
@@ -54,6 +80,7 @@ impl Default for CenterpieceState {
             displayed_line_idx: None,
             anim: None,
             last_position_check: Instant::now(),
+            position: None,
             pending_lyrics: None,
         }
     }
@@ -74,14 +101,16 @@ pub fn is_showing_track() -> bool {
 fn begin_lyrics_display(state: &mut CenterpieceState, from_text: String, result: LyricsResult) {
     match result {
         LyricsResult::Synced(lines) if !lines.is_empty() => {
-            let pos = lyrics::get_position_secs().unwrap_or(0.0);
-            let idx = lyrics::current_line_index(&lines, pos);
+            let clock = PositionClock::read();
+            let pos = clock.as_ref().map_or(0.0, |c| c.now());
+            let idx = lyrics::current_line_index(&lines, pos + LYRIC_LEAD_SECS);
             let to_text = line_text_at(&lines, idx);
             state.current_lines = lines;
             state.displayed_line_idx = idx;
             state.display = CenterpieceDisplay::Lyrics;
             state.anim = Some(LineAnim { from_text, to_text, start: Instant::now() });
             state.last_position_check = Instant::now();
+            state.position = clock;
         }
         _ => {
             state.current_lines.clear();
@@ -180,13 +209,15 @@ pub fn tick(state: &mut CenterpieceState) -> bool {
         needs_redraw = true;
     }
 
-    if matches!(state.display, CenterpieceDisplay::Lyrics)
-        && state.anim.is_none()
-        && state.last_position_check.elapsed() >= POSITION_POLL_INTERVAL
-    {
-        state.last_position_check = Instant::now();
-        if let Some(pos) = lyrics::get_position_secs() {
-            let new_idx = lyrics::current_line_index(&state.current_lines, pos);
+    if matches!(state.display, CenterpieceDisplay::Lyrics) {
+        if state.position.is_none() || state.last_position_check.elapsed() >= POSITION_RESYNC_INTERVAL {
+            state.last_position_check = Instant::now();
+            if let Some(clock) = PositionClock::read() {
+                state.position = Some(clock);
+            }
+        }
+        if let Some(pos) = state.position.as_ref().map(|c| c.now()) {
+            let new_idx = lyrics::current_line_index(&state.current_lines, pos + LYRIC_LEAD_SECS);
             if new_idx != state.displayed_line_idx && new_idx.is_some() {
                 let from_text = line_text_at(&state.current_lines, state.displayed_line_idx);
                 let to_text = line_text_at(&state.current_lines, new_idx);

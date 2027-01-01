@@ -13,7 +13,8 @@ Mit --ruessel an|aus schaut nur sein Kopf unten rechts rein und schwingt den Rue
 
 Die Lauf- und Drehanimation sind hier eingebettet. Die Einzelversionen fuers Terminal
 liegen in dotfiles/themes/savanna-dusk/ (elefant.py, elefant_drehung.py)."""
-import os, random, sys, textwrap
+import json, os, random, sys, textwrap
+os.environ["NO_AT_BRIDGE"] = "1"
 import cairo, gi
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
@@ -1109,9 +1110,19 @@ def theme_color(name, default):
         pass
     return default
 
+def bar_color(name, default):
+    """Farbe aus der Theme-Palette, die auch die rustbar liest."""
+    try:
+        with open(os.path.expanduser("~/.config/theme/generated/colors.json")) as f:
+            data = json.load(f)
+        h = data.get("colors", data)[name].lstrip("#")
+        return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    except (OSError, ValueError, KeyError, AttributeError):
+        return default
+
 COLOR = theme_color("color3", (1.0, 0.55, 0.0))   # ANSI 33 (gelb, wie im fastfetch-Logo)
 DIM_ALPHA = 0.4            # kitty dim_opacity (Standard) fuer abgedunkelte Zeichen
-BUBBLE_BG = theme_color("background", (0.12, 0.07, 0.05))
+BUBBLE_BG = bar_color("bg_base", (0.33, 0.22, 0.17))   # wie der Hintergrund der rustbar
 BUBBLE_ALPHA = 0.7         # kitty background_opacity, Hyprland blurrt dahinter (layer_rule)
 MARGIN_BOTTOM = 8
 STOP_FRACTION = 4          # Elefant kommt bis 1/4 der Bildschirmbreite
@@ -1119,6 +1130,15 @@ GRASS_AHEAD = WIDTH // 2   # Gras waechst eine halbe Elefantenlaenge voraus
 # Die Drehbilder sind gegenueber dem Laufbild versetzt (Auge als Referenz):
 # gespiegelt (Start) +3 Spalten, nativ (Ende) +7 Spalten bezogen auf das Laufraster.
 TURN_SHIFT_IN, TURN_SHIFT_OUT = 3, 7
+# Hintergrund: Um Elefant und Blase faerbt das Overlay ganze Zellen in der Blasenfarbe,
+# wie der Block-Cursor im Terminal. Jede Zeile ist vom ersten bis zum letzten Zeichen
+# gefuellt, drumherum kommt ein Rand: Abstand in Zellen, eine Zeile zaehlt doppelt so viel
+# wie eine Spalte (Zellen sind etwa doppelt so hoch wie breit), so wird er rundum gleich
+# dick.
+HALO_R = 4
+HALO = [(dr, dc) for dr in range(-HALO_R // 2, HALO_R // 2 + 1)
+        for dc in range(-HALO_R, HALO_R + 1) if dc * dc + 4 * dr * dr <= HALO_R * HALO_R]
+HALO_PAD = HALO_R // 2   # Zeilen ueber dem Kopf
 
 # Ruessel-Bestaetigung: liegt bei den Terminalversionen, die Frames zeichnet man im Studio
 RUESSEL_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)),
@@ -1141,9 +1161,9 @@ class Overlay(Gtk.Window):
         self.wheel = 0.0                   # angefangene Touchpad-Scrollschritte
         self.timer = None                  # geplanter tick
         # Zeilen ueber dem Elefanten fuer die Blase (der Zipfel reicht bis in seine erste Zeile)
-        self.above = BUBBLE_LINES + 3 if text else 0
+        self.above = (BUBBLE_LINES + 3 if text else 0) + HALO_PAD
         if self.ruessel:                   # Ruesselraster hoeher als der Elefant
-            self.above = self.ruessel[0] - HEIGHT
+            self.above = self.ruessel[0] - HEIGHT + HALO_PAD
         rows = self.above + HEIGHT
 
         self.set_app_paintable(True)
@@ -1181,6 +1201,8 @@ class Overlay(Gtk.Window):
         self.i = 0                         # aktuelles Drehbild
         self.turn_edge = 0
         self.ground = make_ground(self.cols + 1)
+        self.back = set()                  # Hintergrund des Elefanten (Zeile, Spalte)
+        self.speech = set()                # Hintergrund der Blase
         self.stop = self.cols - self.cols // STOP_FRACTION   # Ruesselspitze (linke Kante) bleibt hier stehen
         if self.ruessel:
             self.phase, self.i = "ruessel", -1
@@ -1337,12 +1359,13 @@ class Overlay(Gtk.Window):
         f = [row[:] for row in frames[k]]
         f[er][ec], f[er - 1][ec] = eye, brow
         left = self.cols - len(f[0]) + off
-        self.grid = [[" "] * self.cols for _ in range(h)]
-        self.dim = [[False] * self.cols for _ in range(h)]
-        for r, row in enumerate(f):
+        self.grid = [[" "] * self.cols for _ in range(h + HALO_PAD)]
+        self.dim = [[False] * self.cols for _ in range(h + HALO_PAD)]
+        for r, row in enumerate(f, HALO_PAD):    # oben Platz fuer den Hintergrund
             for c, ch in enumerate(row):
                 if ch != " " and 0 <= left + c < self.cols:
                     self.grid[r][left + c] = ch
+        self.back = self.halo(["".join(row) for row in f], HALO_PAD, left)
 
     def build(self):
         if self.phase == "ruessel":
@@ -1369,11 +1392,14 @@ class Overlay(Gtk.Window):
                         g[r][c] = ch; d[r][c] = bool(dim) and dim[r - top][i]
 
         put(lines, self.above, x, dim)
+        self.back = self.halo(lines, self.above, x)
         self.box = None
+        self.speech = set()
         if self.phase == "talk":
             b = bubble(self.lines, self.typed, self.top)
             top, left = self.above + 1 - len(b), self.x + BUBBLE_X
             put(b, top, left)
+            self.speech = self.halo(b, top, left)
             self.box = (left, top, left + len(b[0]) - 1, top + len(b) - len(BUBBLE_TAIL) - 1)
         # Gras: nur auf freien Stellen der Fusszeile, eine halbe Elefantenlaenge voraus
         # (rein, nach links) bzw. nur noch vor dem Elefanten (raus, nach rechts: hinter
@@ -1387,17 +1413,33 @@ class Overlay(Gtk.Window):
                 row[c] = self.ground[c]
         self.grid, self.dim = g, d
 
+    def halo(self, rows, top, left):
+        """Hintergrundzellen (Zeile, Spalte) fuer rows mit linker oberer Ecke top, left."""
+        filled = set()
+        for r, line in enumerate(rows):
+            if line.strip():
+                a = len(line) - len(line.lstrip())
+                filled.update((r, c) for c in range(a, len(line.rstrip())))
+        h, cells = self.above + HEIGHT, set()
+        for r, c in filled:
+            # Rand nur um Randzellen, innen liegt er eh schon unter den Nachbarn
+            inner = all((r + a, c + b) in filled for a in (-1, 0, 1) for b in (-1, 0, 1))
+            for dr, dc in ((0, 0),) if inner else HALO:
+                rr, cc = top + r + dr, left + c + dc
+                if 0 <= rr < h and 0 <= cc < self.cols:
+                    cells.add((rr, cc))
+        return cells
+
     def on_draw(self, _w, ctx):
         ctx.set_operator(cairo.OPERATOR_SOURCE)
         ctx.set_source_rgba(0, 0, 0, 0)
         ctx.paint()
         ctx.set_operator(cairo.OPERATOR_OVER)
-        if self.box:                       # Blase deckend wie ein kitty-Fenster, bis Mitte Rand
-            c0, r0, c1, r1 = self.box
-            ctx.set_source_rgba(*BUBBLE_BG, BUBBLE_ALPHA)
-            ctx.rectangle((c0 + 0.5) * self.cw, (r0 + 0.5) * self.lh,
-                          (c1 - c0) * self.cw, (r1 - r0) * self.lh)
-            ctx.fill()
+        # Tunnel und Blase in einem Pfad, damit sich die Transparenz nicht stapelt
+        for r, c in self.back | self.speech:
+            ctx.rectangle(c * self.cw, r * self.lh, self.cw, self.lh)
+        ctx.set_source_rgba(*BUBBLE_BG, BUBBLE_ALPHA)
+        ctx.fill()
         ctx.select_font_face(FONT); ctx.set_font_size(SIZE)
         for r, row in enumerate(self.grid):
             for c, ch in enumerate(row):
@@ -1406,8 +1448,23 @@ class Overlay(Gtk.Window):
                     ctx.move_to(c * self.cw, r * self.lh + self.ascent)
                     ctx.show_text(ch)
 
+def other_companion():
+    """Overlay des Begleiters, den das aktive Theme statt des Elefanten will ("begleiter"
+    in theme.json, z. B. "kosmonaut" -> kosmonaut-overlay.py), sonst None."""
+    try:
+        with open(os.path.expanduser("~/.config/theme/generated/colors.json")) as f:
+            name = json.load(f).get("begleiter")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(name, str) or not name.isalnum() or name == "elefant": return None
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), name + "-overlay.py")
+    return path if os.path.exists(path) else None
+
 if __name__ == "__main__":
     args = sys.argv[1:]
+    other = other_companion()
+    if other:
+        os.execv(sys.executable, [sys.executable, other] + args)
     if args[:1] == ["--ruessel"]:
         win = Overlay(ruessel=args[1] if len(args) > 1 else "an")
     else:

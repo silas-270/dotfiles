@@ -27,15 +27,12 @@ else
         # Currently enabled -> disable laptop screen
         hyprctl eval "hl.monitor({ output = \"$LAPTOP\", disabled = true })"
     else
-        # Currently disabled -> enable laptop screen & refresh swaybg/waybar
+        # Currently disabled -> enable laptop screen & refresh swaybg (rustbar follows by itself)
         hyprctl eval "hl.monitor({ output = \"$LAPTOP\", mode = \"preferred\", position = \"auto\", scale = \"1\", disabled = false })"
         sleep 0.3
         if [ -f "$WALLPAPER" ]; then
             pkill swaybg 2>/dev/null || true
             nohup swaybg -i "$WALLPAPER" -m fill >/dev/null 2>&1 &
         fi
-        killall waybar 2>/dev/null || true
-        sleep 0.2
-        nohup waybar >/dev/null 2>&1 &
     fi
 fi

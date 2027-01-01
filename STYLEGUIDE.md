@@ -12,15 +12,16 @@ The visual design combines a clean TUI/ASCII-inspired structure—utilizing fiel
 
 The theme colors are centrally managed in a single JSON definition and compiled into format-specific config files for Waybar, Rofi, Hyprland, and Kitty.
 
-* **Master Palette File:** [`~/dotfiles/theme/palette.json`](file:///home/silas270/dotfiles/theme/palette.json)
-* **Generator Script:** [`~/dotfiles/theme/apply.py`](file:///home/silas270/dotfiles/theme/apply.py)
+* **Master Palette File:** [`~/.config/dotfiles/theme/palette.json`](file:///home/silas270/.config/dotfiles/theme/palette.json)
+* **Generator Script:** [`~/.config/dotfiles/theme/apply.py`](file:///home/silas270/.config/dotfiles/theme/apply.py)
 
 ### Generated Target Exports
-* **CSS (Waybar):** [`~/dotfiles/theme/generated/colors.css`](file:///home/silas270/dotfiles/theme/generated/colors.css)
-* **Lua (Hyprland):** [`~/dotfiles/theme/generated/colors.lua`](file:///home/silas270/dotfiles/theme/generated/colors.lua)
-* **Rasi (Rofi):** [`~/dotfiles/theme/generated/colors.rasi`](file:///home/silas270/dotfiles/theme/generated/colors.rasi)
-* **Conf (Kitty / Shell):** [`~/dotfiles/theme/generated/colors.conf`](file:///home/silas270/dotfiles/theme/generated/colors.conf)
-* **Hyprlock:** [`~/dotfiles/theme/generated/colors-hyprlock.conf`](file:///home/silas270/dotfiles/theme/generated/colors-hyprlock.conf)
+* **CSS (Waybar):** [`~/.config/dotfiles/theme/generated/colors.css`](file:///home/silas270/.config/dotfiles/theme/generated/colors.css)
+* **Lua (Hyprland):** [`~/.config/dotfiles/theme/generated/colors.lua`](file:///home/silas270/.config/dotfiles/theme/generated/colors.lua)
+* **Rasi (Rofi):** [`~/.config/dotfiles/theme/generated/colors.rasi`](file:///home/silas270/.config/dotfiles/theme/generated/colors.rasi)
+* **Conf (Kitty / Shell):** [`~/.config/dotfiles/theme/generated/colors.conf`](file:///home/silas270/.config/dotfiles/theme/generated/colors.conf)
+* **Hyprlock:** [`~/.config/dotfiles/theme/generated/colors-hyprlock.conf`](file:///home/silas270/.config/dotfiles/theme/generated/colors-hyprlock.conf)
+* **Fastfetch:** [`~/.config/dotfiles/theme/generated/fastfetch.jsonc`](file:///home/silas270/.config/dotfiles/theme/generated/fastfetch.jsonc), uses `themes/<theme>/logo.txt` as logo if present (`$1` = accent color), otherwise the elephant
 
 ### Color Tokens & Assignments
 
@@ -63,18 +64,18 @@ All status badges, button icons, tags, and progress indicators use bracket enclo
 Below is a sitemap of UI components created across the desktop ecosystem, along with their primary source code files:
 
 ### A. Control Center (Custom Rust / Wayland Layer-Shell App)
-* **Main Application & Surface Management:** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/main.rs`](file:///home/silas270/dotfiles/hypr/scripts/control-center/src/main.rs)
-* **Grid & Layout Math:** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/grid.rs`](file:///home/silas270/dotfiles/hypr/scripts/control-center/src/grid.rs)
-* **Tiny-Skia Canvas & Font Renderer:** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/render.rs`](file:///home/silas270/dotfiles/hypr/scripts/control-center/src/render.rs)
-* **Fieldset & Inner Box Outlines:** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/fieldset.rs`](file:///home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/fieldset.rs)
-* **Connections Section (Wi-Fi & Bluetooth Tiles):** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/connections.rs`](file:///home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/connections.rs)
-* **Controls Section (Brightness & Volume Sliders with `●` Thumbs):** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/controls.rs`](file:///home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/controls.rs)
-* **Media Player Section (`ARTIST - TITLE` & Interactive Seek Rail):** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/media.rs`](file:///home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/media.rs)
-* **Session Section (`[ LOCK ]`, `[ REBOOT ]`, `[ SHUTDOWN ]` Action Tiles):** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/session.rs`](file:///home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/session.rs)
+* **Main Application & Surface Management:** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/main.rs`](file:///home/silas270/.config/dotfiles/hypr/scripts/control-center/src/main.rs)
+* **Grid & Layout Math:** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/grid.rs`](file:///home/silas270/.config/dotfiles/hypr/scripts/control-center/src/grid.rs)
+* **Tiny-Skia Canvas & Font Renderer:** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/render.rs`](file:///home/silas270/.config/dotfiles/hypr/scripts/control-center/src/render.rs)
+* **Fieldset & Inner Box Outlines:** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/fieldset.rs`](file:///home/silas270/.config/dotfiles/hypr/scripts/control-center/src/widgets/fieldset.rs)
+* **Connections Section (Wi-Fi & Bluetooth Tiles):** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/connections.rs`](file:///home/silas270/.config/dotfiles/hypr/scripts/control-center/src/widgets/connections.rs)
+* **Controls Section (Brightness & Volume Sliders with `●` Thumbs):** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/controls.rs`](file:///home/silas270/.config/dotfiles/hypr/scripts/control-center/src/widgets/controls.rs)
+* **Media Player Section (`ARTIST - TITLE` & Interactive Seek Rail):** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/media.rs`](file:///home/silas270/.config/dotfiles/hypr/scripts/control-center/src/widgets/media.rs)
+* **Session Section (`[ LOCK ]`, `[ REBOOT ]`, `[ SHUTDOWN ]` Action Tiles):** [`/home/silas270/dotfiles/hypr/scripts/control-center/src/widgets/session.rs`](file:///home/silas270/.config/dotfiles/hypr/scripts/control-center/src/widgets/session.rs)
 
 ### B. Waybar Top Status Bar
-* **Module Layout & IPC Handlers:** [`/home/silas270/dotfiles/waybar/config`](file:///home/silas270/dotfiles/waybar/config)
-* **CSS Stylesheet & Theme Imports:** [`/home/silas270/dotfiles/waybar/style.css`](file:///home/silas270/dotfiles/waybar/style.css)
+* **Module Layout & IPC Handlers:** [`/home/silas270/dotfiles/waybar/config`](file:///home/silas270/.config/dotfiles/waybar/config)
+* **CSS Stylesheet & Theme Imports:** [`/home/silas270/dotfiles/waybar/style.css`](file:///home/silas270/.config/dotfiles/waybar/style.css)
 * **Key Modules:**
   - Arch Logo Badge: `[ 󰣇 ]`
   - Workspaces: `[ 1 ] [ 2 ] [ 3 ]`
@@ -83,9 +84,9 @@ Below is a sitemap of UI components created across the desktop ecosystem, along 
   - Control Center Launcher: `[  ]`
 
 ### C. Rofi Launcher & Power Menu
-* **Rofi Configuration & Theme:** [`/home/silas270/dotfiles/rofi/config.rasi`](file:///home/silas270/dotfiles/rofi/config.rasi)
-* **Power Menu Shell Script:** [`/home/silas270/dotfiles/hypr/scripts/power-menu.sh`](file:///home/silas270/dotfiles/hypr/scripts/power-menu.sh)
+* **Rofi Configuration & Theme:** [`/home/silas270/dotfiles/rofi/config.rasi`](file:///home/silas270/.config/dotfiles/rofi/config.rasi)
+* **Power Menu Shell Script:** [`/home/silas270/dotfiles/hypr/scripts/power-menu.sh`](file:///home/silas270/.config/dotfiles/hypr/scripts/power-menu.sh)
 
 ### D. Hyprland Compositor
-* **Lua Configuration:** [`/home/silas270/dotfiles/hypr/hyprland.lua`](file:///home/silas270/dotfiles/hypr/hyprland.lua)
+* **Lua Configuration:** [`/home/silas270/dotfiles/hypr/hyprland.lua`](file:///home/silas270/.config/dotfiles/hypr/hyprland.lua)
 * **Key Features:** Active window border `0xffd97736`, inactive border `0x3354382b`, 10px outer gaps, `SUPER + F` fullscreen toggle.

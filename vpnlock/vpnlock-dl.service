@@ -1,0 +1,30 @@
+[Unit]
+Description=vpnlock Usenet client (NZBGet)
+# Started and stopped only by vpnlock-root; never enabled.
+Requires=vpnlock-guard.service
+After=vpnlock-guard.service
+# Refuses to start without the vault and stops if it goes away, so nothing can
+# end up on the normal disk.
+RequiresMountsFor=/mnt/vault/Sigma/Usenet
+BindsTo=mnt-vault.mount
+After=mnt-vault.mount
+
+[Service]
+Type=simple
+User=silas270
+Group=vpnlock-dl
+ExecStart=/usr/bin/nzbget -s -c /mnt/vault/Sigma/Usenet/nzbget.conf -o OutputMode=log
+# Own resolver view: glibc asks Mullvad's DNS directly, never systemd-resolved.
+BindReadOnlyPaths=/etc/vpnlock/resolv.conf:/etc/resolv.conf
+BindReadOnlyPaths=/etc/vpnlock/nsswitch.conf:/etc/nsswitch.conf
+# Sees only its own folder of the vault and nothing of the home directory.
+ProtectHome=yes
+TemporaryFileSystem=/mnt/vault
+BindPaths=/mnt/vault/Sigma/Usenet
+ProtectSystem=strict
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+Restart=on-failure
+RestartSec=2

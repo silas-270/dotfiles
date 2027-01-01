@@ -67,6 +67,12 @@ pub fn rustbar_socket() -> PathBuf {
     PathBuf::from(format!("/tmp/rustbar-{}.sock", uid))
 }
 
+/// Start and end of the running timer, written by the `timer` command.
+pub fn timer_file() -> PathBuf {
+    let uid = unsafe { libc::getuid() };
+    PathBuf::from(format!("/run/user/{}/timer", uid))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

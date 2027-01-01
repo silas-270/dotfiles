@@ -72,6 +72,44 @@ for path in sys.argv[1:]:
         f.write(text.replace(anchor, block + anchor))
 PY
 
+# "usenet autooff": power off once the queue has run empty, instead of after IDLE_MIN.
+python3 -I - /usr/local/sbin/idle-shutdown /usr/local/bin/idle-shutdown "$USER_HOME/idle-shutdown/idle-shutdown" <<'PY'
+import sys
+marker = "# Usenet auto-off"
+block = """# Usenet auto-off (usenet autooff): power off once the queue has run empty and nobody uses the machine.
+# Armed only after something was queued, so it can be switched on before adding downloads.
+AUTOOFF=/run/usenet-autooff
+AUTOOFF_ARMED=/run/usenet-autooff.armed
+if [[ ! -e $AUTOOFF || ! -e /run/netns/usenet ]]; then
+  rm -f "$AUTOOFF" "$AUTOOFF_ARMED"
+else
+  queued=$(sed -n 's/^ControlPassword=\\(.*\\)$/user = "nzbget:\\1"/p' /mnt/sigma/usenet/nzbget.conf 2>/dev/null \\
+    | ip netns exec usenet curl -s -m 5 -K - http://127.0.0.1:6789/jsonrpc/listgroups 2>/dev/null \\
+    | jq -er '.result | length' 2>/dev/null)
+  if [[ $queued =~ ^[1-9] ]]; then
+    : > "$AUTOOFF_ARMED"
+  elif [[ $queued == 0 && -e $AUTOOFF_ARMED && -z $reason ]]; then
+    [[ -n $DRY_RUN ]] && { echo "QUEUE FINISHED: would power off"; exit 0; }
+    rm -f "$AUTOOFF" "$AUTOOFF_ARMED"
+    logger -t idle-shutdown "usenet queue finished -> poweroff"
+    systemctl poweroff
+    exit 0
+  fi
+fi
+
+"""
+anchor = "now=$(date +%s)"
+for path in sys.argv[1:]:
+    with open(path) as f:
+        text = f.read()
+    if marker in text:
+        continue
+    if text.count(anchor) != 1:
+        sys.exit(f"idle-shutdown: anchor not found in {path}")
+    with open(path, "w") as f:
+        f.write(text.replace(anchor, block + anchor))
+PY
+
 systemctl daemon-reload
 
 if mountpoint -q /mnt/sigma; then

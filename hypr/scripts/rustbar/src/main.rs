@@ -41,9 +41,9 @@ mod api;
 mod modules;
 mod render;
 
-use api::hyprland::{get_workspace_state, listen_hyprland_events, switch_workspace, WorkspaceState};
+use api::hyprland::{get_workspace_state, listen_hyprland_events, switch_workspace, HyprlandEvent, WorkspaceState};
 use modules::{
-    bluetooth, centerpiece, clock, controlcenter, cpu, fedora, network, ram, volume, workspaces::render_workspaces,
+    bluetooth, centerpiece, clock, controlcenter, cpu, network, ram, timer, volume, vpnlock, workspaces::render_workspaces,
 };
 use render::BarText;
 use shell_common::font::{FontCache, FontWeight};
@@ -56,7 +56,11 @@ enum AppEvent {
     Update,
     RequestFocus,
     RestoreFocusIfActive,
-    FedoraUpdate,
+    VpnLockUpdate,
+    BluetoothUpdate,
+    VolumeUpdate,
+    TimerUpdate,
+    SetHidden(bool),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -64,7 +68,7 @@ enum ModuleClickAction {
     Workspace(i32),
     Network,
     Bluetooth,
-    Fedora,
+    VpnLock,
     Centerpiece,
     Volume,
     Battery,
@@ -97,6 +101,8 @@ struct RustBar {
     height: u32,
     configured: bool,
     needs_draw: bool,
+    /// Out of the way while the workspace is fullscreen (tile-fullscreen.lua).
+    hidden: bool,
 
     // App state
     theme: ThemeConfig,
@@ -110,10 +116,61 @@ struct RustBar {
     ram_display: String,
     focused_region_idx: Option<usize>,
     centerpiece_state: centerpiece::CenterpieceState,
-    fedora_mounted: bool,
+    vpnlock_state: vpnlock::VpnLockState,
+    vpnlock_blink: bool,
+    timer_state: timer::TimerState,
 }
 
 impl RustBar {
+    /// Creates the bar's surface. Also used to bring it back after the
+    /// compositor closed it because its monitor was unplugged or disabled.
+    fn create_layer_surface(&mut self) {
+        let surface = self.compositor_state.create_surface(&self._qh);
+        let layer_surface = self.layer_shell.create_layer_surface(
+            &self._qh,
+            surface,
+            Layer::Top,
+            Some("rustbar"),
+            None,
+        );
+        layer_surface.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
+        layer_surface.set_size(0, 44);
+        Self::place(&layer_surface, self.hidden);
+        layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
+        layer_surface.commit();
+        self.layer_surface = Some(layer_surface);
+    }
+
+    /// Hidden means moved off the screen without reserving space. The surface
+    /// stays mapped, so the bar keeps its monitor.
+    fn place(layer_surface: &LayerSurface, hidden: bool) {
+        if hidden {
+            layer_surface.set_margin(-54, 10, 0, 10);
+            layer_surface.set_exclusive_zone(0);
+        } else {
+            layer_surface.set_margin(10, 10, 0, 10);
+            layer_surface.set_exclusive_zone(44);
+        }
+    }
+
+    fn set_hidden(&mut self, hidden: bool) {
+        if self.hidden == hidden {
+            return;
+        }
+        self.hidden = hidden;
+        if hidden {
+            self.focused_region_idx = None;
+        }
+        if let Some(ref ls) = self.layer_surface {
+            Self::place(ls, hidden);
+            if hidden {
+                ls.set_keyboard_interactivity(KeyboardInteractivity::None);
+            }
+            ls.commit();
+        }
+        self.needs_draw = true;
+    }
+
     pub fn redraw(&mut self) {
         if !self.configured {
             return;
@@ -171,6 +228,17 @@ impl RustBar {
         }
         left_x = next_x + 4.0;
 
+        // VPN lock (only shown while the lock mode is active)
+        let vpn_w = vpnlock::render_vpnlock(&mut pixmap.as_mut(), &mut self.font_cache, &self.theme, self.vpnlock_state, self.vpnlock_blink, left_x, top_y, font_size);
+        if vpn_w > 0.0 {
+            self.click_regions.push(ClickRegion {
+                x_min: left_x,
+                x_max: left_x + vpn_w,
+                action: ModuleClickAction::VpnLock,
+            });
+            left_x += vpn_w + 4.0;
+        }
+
         // Network
         let net_w = network::render_network(&mut pixmap.as_mut(), &mut self.font_cache, &self.theme, left_x, top_y, font_size);
         self.click_regions.push(ClickRegion {
@@ -187,17 +255,6 @@ impl RustBar {
             x_max: left_x + bt_w,
             action: ModuleClickAction::Bluetooth,
         });
-        left_x += bt_w + 4.0;
-
-        // Fedora (only shown and selectable when mounted)
-        if self.fedora_mounted {
-            let fed_w = fedora::render_fedora(&mut pixmap.as_mut(), &mut self.font_cache, &self.theme, left_x, top_y, font_size);
-            self.click_regions.push(ClickRegion {
-                x_min: left_x,
-                x_max: left_x + fed_w,
-                action: ModuleClickAction::Fedora,
-            });
-        }
 
         // ── Render Right Group ──
         let mut right_x = width as f32 - 6.0;
@@ -261,6 +318,7 @@ impl RustBar {
 
         // Render Centerpiece
         centerpiece::render_centerpiece(&mut pixmap.as_mut(), &mut self.font_cache, &self.theme, &self.centerpiece_state, center_start_x, top_y, font_size);
+        self.timer_state.render(&mut pixmap.as_mut(), &self.theme, center_start_x, top_y, cp_w, box_h);
         self.click_regions.push(ClickRegion {
             x_min: center_start_x,
             x_max: center_start_x + cp_w,
@@ -313,7 +371,7 @@ impl RustBar {
             ModuleClickAction::Workspace(id) => switch_workspace(id),
             ModuleClickAction::Network => network::handle_click(),
             ModuleClickAction::Bluetooth => bluetooth::handle_click(),
-            ModuleClickAction::Fedora => fedora::handle_click(),
+            ModuleClickAction::VpnLock => vpnlock::handle_click(),
             ModuleClickAction::Centerpiece => centerpiece::handle_click(),
             ModuleClickAction::Volume => volume::handle_click(),
             ModuleClickAction::Battery => modules::battery::handle_click(),
@@ -486,7 +544,12 @@ impl PointerHandler for RustBar {
 }
 
 impl LayerShellHandler for RustBar {
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {}
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
+        // The one-second timer opens a new one on whichever monitor is left.
+        self.layer_surface = None;
+        self.configured = false;
+        self.focused_region_idx = None;
+    }
     fn configure(&mut self, _: &Connection, _qh: &QueueHandle<Self>, _layer_surface: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
         let (mut w, mut h) = configure.new_size;
         if w == 0 {
@@ -550,6 +613,7 @@ fn main() {
         height: 44,
         configured: false,
         needs_draw: false,
+        hidden: false,
         theme: ThemeConfig::load(),
         font_cache: FontCache::new(FontWeight::Regular),
         workspace_state: get_workspace_state(),
@@ -560,7 +624,9 @@ fn main() {
         ram_display: api::stats::get_ram_display(),
         focused_region_idx: None,
         centerpiece_state: centerpiece::CenterpieceState::default(),
-        fedora_mounted: modules::fedora::is_fedora_mounted(),
+        vpnlock_state: vpnlock::read_state(),
+        vpnlock_blink: true,
+        timer_state: timer::TimerState::default(),
     };
 
     // Bind pointer and keyboard for all seats initialized in registry
@@ -570,27 +636,19 @@ fn main() {
         app._seat = Some(seat);
     }
 
+    // Pick up a timer that was already running before a restart
+    app.timer_state.reload();
+
     // Create LayerSurface on app instance
-    let surface = app.compositor_state.create_surface(&qh);
-    let layer_surface = app.layer_shell.create_layer_surface(
-        &qh,
-        surface,
-        Layer::Top,
-        Some("rustbar"),
-        None,
-    );
-
-    layer_surface.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
-    layer_surface.set_size(1900, 44);
-    layer_surface.set_margin(10, 10, 0, 10);
-    layer_surface.set_exclusive_zone(44);
-    layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
-    layer_surface.commit();
-
-    app.layer_surface = Some(layer_surface);
+    app.create_layer_surface();
 
     let (tx, rx) = calloop::channel::channel::<AppEvent>();
     let tx_focus = tx.clone();
+
+    let tx_volume = tx.clone();
+    volume::start(move || {
+        let _ = tx_volume.send(AppEvent::VolumeUpdate);
+    });
     
     // Spawn background thread to listen for focus trigger on Unix socket
     std::thread::spawn(move || {
@@ -607,8 +665,17 @@ fn main() {
                         let msg_str = msg.trim();
                         if msg_str == "panel_closed" {
                             let _ = tx_focus.send(AppEvent::RestoreFocusIfActive);
-                        } else if msg_str == "fedora_update" {
-                            let _ = tx_focus.send(AppEvent::FedoraUpdate);
+                        } else if msg_str == "vpnlock_update" {
+                            let _ = tx_focus.send(AppEvent::VpnLockUpdate);
+                        } else if msg_str == "timer_update" {
+                            let _ = tx_focus.send(AppEvent::TimerUpdate);
+                        } else if msg_str == "volume_update" {
+                            volume::refresh();
+                        } else if msg_str == "bt_update" {
+                            let tx = tx_focus.clone();
+                            api::connectivity::refresh_bt(move || {
+                                let _ = tx.send(AppEvent::BluetoothUpdate);
+                            });
                         } else {
                             let _ = tx_focus.send(AppEvent::RequestFocus);
                         }
@@ -629,10 +696,23 @@ fn main() {
                 state.theme = ThemeConfig::load();
                 state.needs_draw = true;
             }
-            calloop::channel::Event::Msg(AppEvent::FedoraUpdate) => {
-                state.fedora_mounted = modules::fedora::is_fedora_mounted();
+            calloop::channel::Event::Msg(AppEvent::VpnLockUpdate) => {
+                state.vpnlock_state = vpnlock::read_state();
                 state.needs_draw = true;
             }
+            calloop::channel::Event::Msg(AppEvent::TimerUpdate) => {
+                state.timer_state.reload();
+                state.needs_draw = true;
+            }
+            calloop::channel::Event::Msg(AppEvent::BluetoothUpdate | AppEvent::VolumeUpdate) => {
+                state.needs_draw = true;
+            }
+            calloop::channel::Event::Msg(AppEvent::SetHidden(hidden)) => {
+                state.set_hidden(hidden);
+                let _ = conn_clone.flush();
+            }
+            // Keyboard navigation on an invisible bar would just swallow keys
+            calloop::channel::Event::Msg(AppEvent::RequestFocus) if state.hidden => {}
             calloop::channel::Event::Msg(AppEvent::RequestFocus) => {
                 eprintln!("[RustBar] Focus command received. Requesting Wayland keyboard focus.");
                 if let Some(ref ls) = state.layer_surface {
@@ -661,13 +741,19 @@ fn main() {
     }).expect("Failed to insert channel source");
 
     let tx_clone = tx.clone();
-    listen_hyprland_events(move || {
-        let _ = tx_clone.send(AppEvent::Update);
+    listen_hyprland_events(move |event| {
+        let _ = tx_clone.send(match event {
+            HyprlandEvent::Workspaces => AppEvent::Update,
+            HyprlandEvent::SetHidden(hidden) => AppEvent::SetHidden(hidden),
+        });
     });
 
     // 1-second interval timer for stat updates and dynamic theme reloading
     let timer = calloop::timer::Timer::from_duration(Duration::from_secs(1));
     loop_handle.insert_source(timer, move |_, _, state: &mut RustBar| {
+        if state.layer_surface.is_none() {
+            state.create_layer_surface();
+        }
         let new_theme = ThemeConfig::load();
         if new_theme != state.theme {
             state.theme = new_theme;
@@ -676,14 +762,20 @@ fn main() {
         // This prevents double-calling get_cpu_usage() which would always return 0
         state.cpu_usage = api::stats::get_cpu_usage();
         state.ram_display = api::stats::get_ram_display();
+        // VPN lock: catches tunnel drops even without a socket message
+        state.vpnlock_state = vpnlock::read_state();
+        state.vpnlock_blink = !state.vpnlock_blink;
         state.needs_draw = true;
         calloop::timer::TimeoutAction::ToDuration(Duration::from_secs(1))
     }).expect("Failed to insert timer source");
 
-    // Fast timer driving lyrics line-sync + slide animation while active
+    // Fast timer driving lyrics line-sync + slide animation and the countdown border
     let lyrics_timer = calloop::timer::Timer::from_duration(Duration::from_millis(33));
     loop_handle.insert_source(lyrics_timer, move |_, _, state: &mut RustBar| {
         if centerpiece::tick(&mut state.centerpiece_state) {
+            state.needs_draw = true;
+        }
+        if state.timer_state.tick() {
             state.needs_draw = true;
         }
         calloop::timer::TimeoutAction::ToDuration(Duration::from_millis(33))

@@ -1,0 +1,13 @@
+# Accent instead of green again after Spotify updates.
+# Belongs in /etc/pacman.d/hooks. Runs the script as the user, not as root.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = spotify
+
+[Action]
+Description = Giving Spotify the theme accent...
+When = PostTransaction
+Depends = python
+Exec = /usr/bin/runuser -u silas270 -- /usr/bin/env HOME=/home/silas270 /home/silas270/.config/dotfiles/shell/spotify-accent --hook

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "source": "/home/silas270/.config/dotfiles/themes/red-moon/logo.txt",
+    "type": "auto",
+    "color": {
+      "1": "#C8382F"
+    }
+  },
+  "display": {
+    "color": {
+      "keys": "#C8382F",
+      "title": "#C8382F"
+    }
+  },
+  "modules": [
+    "title",
+    "separator",
+    "os",
+    "kernel",
+    "uptime",
+    "packages",
+    "shell",
+    "wm",
+    "terminal",
+    "cpu",
+    "gpu",
+    "memory",
+    "disk",
+    "localip"
+  ]
+}

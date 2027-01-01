@@ -4,11 +4,14 @@
 #                               rechts. Solange sie laeuft, schaut er alle
 #                               VISIT_MIN-VISIT_MAX Minuten zufaellig vorbei.
 #   elefant-session.sh besuch   Er kommt sofort (SUPER+ALT+E), ausser er ist eh schon da.
+# Je nach Theme kommt ein anderer Begleiter ("begleiter" in theme.json, bei Red Moon der
+# Kosmonaut) mit eigenen Spruechen aus ~/.config/hypr/<begleiter>-sprueche.json.
 # Ein Besuch, egal woher, startet die Wartezeit bis zum naechsten neu.
 
 VISIT_MIN=40   # Minuten
 VISIT_MAX=70
 
+export NO_AT_BRIDGE=1
 RUN=${XDG_RUNTIME_DIR:-/tmp}
 PIDFILE=$RUN/elefant-session.pid
 LAST=$RUN/elefant-last-visit       # Zeitpunkt des letzten Besuchs (mtime)
@@ -20,7 +23,7 @@ LAST_SPRUCH=$RUN/elefant-last-spruch
 spruch() {
     # Zufaelliger Eintrag aus SPRUECHE, nicht derselbe wie beim letzten Mal. Ein String
     # ist eine Blase, ein Array mehrere nacheinander. Ausgabe: Blasen durch NUL getrennt.
-    python3 - "$SPRUECHE" "$LAST_SPRUCH" <<'PY'
+    python3 - "$(sprueche_datei)" "$LAST_SPRUCH" <<'PY'
 import json, random, sys
 path, last = sys.argv[1:]
 try:
@@ -36,6 +39,13 @@ wahl = random.choice([s for s in alle if s != vorher] or alle)
 json.dump(wahl, open(last, "w"))
 sys.stdout.write("\0".join(wahl))
 PY
+}
+
+sprueche_datei() {
+    local wer
+    wer=$(jq -r '.begleiter // empty' ~/.config/theme/generated/colors.json 2>/dev/null)
+    [[ $wer =~ ^[a-z0-9]+$ && -f ~/.config/hypr/$wer-sprueche.json ]] \
+        && echo ~/.config/hypr/"$wer"-sprueche.json || echo "$SPRUECHE"
 }
 
 besuch() {

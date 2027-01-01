@@ -17,14 +17,28 @@ hl.on("hyprland.start", function ()
     hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
     hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DBUS_SESSION_BUS_ADDRESS DISPLAY XAUTHORITY")
     hl.exec_cmd("~/.config/hypr/scripts/change_wallpaper.sh init")
-    hl.exec_cmd("~/.config/hypr/scripts/target/release/rustbar")
-    hl.exec_cmd("~/.config/hypr/scripts/target/release/control-center --daemon")
+    -- restores the GTK/Qt colors in case a Caelestia session replaced them
+    hl.exec_cmd("python3 ~/.config/dotfiles/theme/apply.py --active")
+    hl.exec_cmd("~/.config/hypr/scripts/keep-alive.sh ~/.config/hypr/scripts/target/release/rustbar")
+    hl.exec_cmd("~/.config/hypr/scripts/keep-alive.sh ~/.config/hypr/scripts/target/release/control-center --daemon")
+    -- password dialog for graphical apps; without it they fail silently
+    hl.exec_cmd("/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1")
+    hl.exec_cmd("~/.config/hypr/scripts/elefant-akku.sh")
+    hl.exec_cmd("~/.config/hypr/scripts/link-apps.sh")
+    -- opens the apps again if "keep windows" was ticked in the power menu
+    local restore_ok, restore = pcall(dofile, os.getenv("HOME") .. "/.config/dotfiles/hypr/scripts/session-restore/hyprland.lua")
+    if restore_ok then pcall(restore) end
+    -- only dims, see hypridle.conf
+    -- aus seit 28.12.2026 (stört beim Lernen): hl.exec_cmd("command -v hypridle && exec hypridle")
 end)
 
 -- env
 hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_SIZE", "24")
 hl.env("MOZ_ENABLE_WAYLAND", "1")
+-- Qt takes its colors from the GTK theme; this plugin is part of Qt itself, so
+-- unlike qtengine it cannot fall behind after an update
+hl.env("QT_QPA_PLATFORMTHEME", "gtk3")
 hl.env("XDG_CURRENT_DESKTOP", "Hyprland")
 hl.env("XDG_SESSION_TYPE", "wayland")
 hl.env("XDG_SESSION_DESKTOP", "Hyprland")
@@ -88,7 +102,7 @@ hl.config({
     },
 
     xwayland = {
-        enabled = false,
+        enabled = true,
     },
 })
 
@@ -110,17 +124,27 @@ hl.animation({ leaf = "fadeLayers",    enabled = false })
 hl.animation({ leaf = "fadeLayersIn",  enabled = false })
 hl.animation({ leaf = "fadeLayersOut", enabled = false })
 
+-- launch-splash: puts apps exactly where their placeholder is. Outside of that
+-- it switches back to these, the same as "windows" and "fade" above.
+local ok, launch_splash = pcall(dofile, os.getenv("HOME") .. "/.config/dotfiles/hypr/scripts/launch-splash/hyprland.lua")
+if ok then
+    launch_splash(function ()
+        hl.animation({ leaf = "windowsIn",   enabled = true, speed = 2, bezier = "snappy", style = "slide" })
+        hl.animation({ leaf = "windowsMove", enabled = true, speed = 2, bezier = "snappy", style = "slide" })
+        hl.animation({ leaf = "fadeIn",      enabled = true, speed = 2, bezier = "snappy" })
+    end)
+end
+
 -- layer rules
 hl.layer_rule({ match = { namespace = "rustbar" }, blur = true, ignore_alpha = 1.0 })
 hl.layer_rule({ match = { namespace = "rofi" }, blur = true, ignore_alpha = 0.5, animation = "none" })
 hl.layer_rule({ match = { namespace = "control-center" }, blur = true, ignore_alpha = 0.1 })
-hl.layer_rule({ match = { namespace = "ask-ai" }, blur = true, ignore_alpha = 0.1 })
 hl.layer_rule({ match = { namespace = "elefant" }, blur = true, ignore_alpha = 0.5 })
 
 -- window rules
 hl.window_rule({ match = { class = "^control-center$" }, float = true })
 hl.window_rule({ match = { class = "(?i)qemu" }, fullscreen = true })
-hl.window_rule({ match = { class = "^ask-ai-overlay$" }, float = true, size = "900 650", center = true, pin = true })
+hl.window_rule({ match = { class = "^ask-ai-overlay$" }, float = true, center = true, pin = true })
 
 -- keybinds
 local mainMod = "SUPER"
@@ -129,7 +153,7 @@ local mainMod = "SUPER"
 hl.bind(mainMod .. " + ALT + D", hl.dsp.exec_cmd("~/.config/hypr/scripts/toggle-laptop-screen.sh"))
 
 hl.bind(mainMod .. " + C", hl.dsp.exec_cmd("~/.config/hypr/scripts/target/release/control-center"))
-hl.bind(mainMod .. " + ALT + K", hl.dsp.exec_cmd("~/.config/hypr/scripts/toggle-keyd.sh"))
+hl.bind(mainMod .. " + ALT + T", hl.dsp.exec_cmd("~/.config/hypr/scripts/toggle-keyd.sh"))
 hl.bind(mainMod .. " + ALT + M", hl.dsp.exec_cmd("~/.config/hypr/scripts/toggle-mouse.sh"))
 hl.bind(mainMod .. " + T", hl.dsp.exec_cmd("~/.config/hypr/scripts/theme-switcher.sh"))
 hl.bind(mainMod .. " + E", hl.dsp.exec_cmd("~/.config/hypr/scripts/elefant-session.sh"))
@@ -146,12 +170,20 @@ hl.bind(mainMod .. " + SHIFT + W", hl.dsp.exec_cmd("~/.config/hypr/scripts/chang
 
 hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd("kitty"))
 hl.bind(mainMod .. " + Q", hl.dsp.window.close())
-hl.bind(mainMod .. " + Space", hl.dsp.exec_cmd("rofi -show drun"))
+hl.bind(mainMod .. " + Space", hl.dsp.exec_cmd("~/.config/hypr/scripts/app-launcher.sh"))
 hl.bind(mainMod .. " + M", hl.dsp.exec_cmd("~/.config/hypr/scripts/power-menu.sh"))
 hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen())
+-- The same for all tiles of the workspace: no bar, borders or gaps
+local tiles_ok, toggle_tiles = pcall(dofile, os.getenv("HOME") .. "/.config/dotfiles/hypr/scripts/tile-fullscreen.lua")
+if tiles_ok then
+    hl.bind(mainMod .. " + SHIFT + F", toggle_tiles)
+end
 hl.bind(mainMod .. " + V", hl.dsp.window.float({ action = "toggle" }))
 
 hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("hyprlock || loginctl lock-session"))
+-- Only does something on the lockscreen: message to my phone if the charger is pulled
+-- (unlocked, SUPER+A is Ask-AI; that bind in turn is inactive while locked)
+hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("~/.config/hypr/scripts/anti-steal.sh arm"), { locked = true })
 
 hl.bind(mainMod .. " + H", hl.dsp.focus({ direction = "left" }))
 hl.bind(mainMod .. " + K", hl.dsp.focus({ direction = "up" }))
@@ -166,19 +198,26 @@ hl.bind("ALT + SHIFT + Tab", function()
     hl.dispatch(hl.dsp.window.bring_to_top())
 end)
 
+-- Workspaces always open on the monitor you're looking at
 for i = 1, 5 do
-    hl.bind(mainMod .. " + " .. i, hl.dsp.focus({ workspace = i }))
+    hl.bind(mainMod .. " + " .. i, hl.dsp.focus({ workspace = i, on_current_monitor = true }))
     hl.bind(mainMod .. " + SHIFT + " .. i, hl.dsp.window.move({ workspace = i }))
 end
 
-hl.bind(mainMod .. " + right", hl.dsp.focus({ workspace = "e+1" }))
-hl.bind(mainMod .. " + left", hl.dsp.focus({ workspace = "e-1" }))
-hl.bind(mainMod .. " + SHIFT + right", hl.dsp.window.move({ workspace = "e+1" }))
-hl.bind(mainMod .. " + SHIFT + left", hl.dsp.window.move({ workspace = "e-1" }))
+-- Arrows stay on the current monitor
+hl.bind(mainMod .. " + right", hl.dsp.focus({ workspace = "m+1" }))
+hl.bind(mainMod .. " + left", hl.dsp.focus({ workspace = "m-1" }))
+hl.bind(mainMod .. " + SHIFT + right", hl.dsp.window.move({ workspace = "m+1" }))
+hl.bind(mainMod .. " + SHIFT + left", hl.dsp.window.move({ workspace = "m-1" }))
+
+-- Switch monitor / send window to the other monitor
+hl.bind(mainMod .. " + Tab", hl.dsp.focus({ monitor = "+1" }))
+hl.bind(mainMod .. " + SHIFT + Tab", hl.dsp.window.move({ monitor = "+1" }))
 
 hl.bind("Print", hl.dsp.exec_cmd("hyprshot -m region"))
 hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd("hyprshot -m window"))
 hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("~/.config/hypr/scripts/ask-ai.sh"))
+hl.bind(mainMod .. " + SHIFT + A", hl.dsp.exec_cmd("~/.config/hypr/scripts/ask-ai.sh region"))
 hl.bind(mainMod .. " + SHIFT + Print", hl.dsp.exec_cmd("hyprshot -m output"))
 
 hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(), { mouse = true })

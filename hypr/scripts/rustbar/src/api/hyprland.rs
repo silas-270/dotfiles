@@ -62,6 +62,7 @@ pub fn get_workspace_state() -> WorkspaceState {
                         let mut ids: Vec<i32> = arr
                             .iter()
                             .filter_map(|w| w.get("id").and_then(|v| v.as_i64()).map(|id| id as i32))
+                            .filter(|&id| id > 0)
                             .collect();
                         ids.sort_unstable();
                         ids.dedup();
@@ -74,7 +75,7 @@ pub fn get_workspace_state() -> WorkspaceState {
         }
     }
 
-    if !state.workspaces.contains(&state.active_id) {
+    if state.active_id > 0 && !state.workspaces.contains(&state.active_id) {
         state.workspaces.push(state.active_id);
         state.workspaces.sort_unstable();
     }
@@ -89,12 +90,18 @@ pub fn switch_workspace(id: i32) {
             .status();
     } else {
         let _ = Command::new("hyprctl")
-            .args(["dispatch", &format!("workspace {}", id)])
+            .args(["dispatch", &format!("hl.dsp.focus({{ workspace = {} }})", id)])
             .status();
     }
 }
 
-pub fn listen_hyprland_events(callback: impl Fn() + Send + 'static) {
+pub enum HyprlandEvent {
+    Workspaces,
+    /// Sent by tile-fullscreen.lua
+    SetHidden(bool),
+}
+
+pub fn listen_hyprland_events(callback: impl Fn(HyprlandEvent) + Send + 'static) {
     std::thread::spawn(move || {
         let is_sway = std::env::var("SWAYSOCK").is_ok();
         
@@ -108,7 +115,7 @@ pub fn listen_hyprland_events(callback: impl Fn() + Send + 'static) {
                     if let Some(stdout) = child.stdout.take() {
                         let reader = BufReader::new(stdout);
                         for _line in reader.lines() {
-                            callback();
+                            callback(HyprlandEvent::Workspaces);
                         }
                     }
                 }
@@ -132,7 +139,11 @@ pub fn listen_hyprland_events(callback: impl Fn() + Send + 'static) {
                                 || line_str.starts_with("destroyworkspace>>")
                                 || line_str.starts_with("moveworkspace>>")
                             {
-                                callback();
+                                callback(HyprlandEvent::Workspaces);
+                            } else if line_str == "custom>>rustbar hide" {
+                                callback(HyprlandEvent::SetHidden(true));
+                            } else if line_str == "custom>>rustbar show" {
+                                callback(HyprlandEvent::SetHidden(false));
                             }
                         } else {
                             break;

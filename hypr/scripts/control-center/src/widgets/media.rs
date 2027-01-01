@@ -20,6 +20,25 @@ pub enum MediaClickResult {
     Seek,
 }
 
+/// Shortens `text` with a trailing "..." so it is at most `max_w` pixels wide.
+/// Measured rather than counted, so wide glyphs (e.g. CJK) fit too.
+fn elide(font_cache: &mut FontCache, text: &str, max_w: f32, font_size: f32) -> String {
+    const DOTS: &str = "...";
+    if font_cache.measure_text(text, font_size) <= max_w {
+        return text.to_string();
+    }
+    let mut room = max_w - font_cache.measure_text(DOTS, font_size);
+    let mut out = String::new();
+    for c in text.chars() {
+        room -= font_cache.measure_text(c.encode_utf8(&mut [0; 4]), font_size);
+        if room < 0.0 {
+            break;
+        }
+        out.push(c);
+    }
+    format!("{}{}", out.trim_end(), DOTS)
+}
+
 impl MediaSection {
     pub const HEIGHT: f32 = 144.0;
 
@@ -65,6 +84,7 @@ impl MediaSection {
         } else {
             format!("{} - {}", media_state.metadata.artist.to_uppercase(), media_state.metadata.title.to_uppercase())
         };
+        let display_str = elide(font_cache, &display_str, content_w, font_size);
         font_cache.draw_text(pixmap, &display_str, icon_x, media_line1_y, font_size, accent_color);
 
         // Line 2: Seek Bar
@@ -191,5 +211,24 @@ impl MediaSection {
         } else {
             MediaClickResult::None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shell_common::font::FontWeight;
+
+    #[test]
+    fn long_titles_are_elided_to_the_box_width() {
+        let mut fc = FontCache::new(FontWeight::Regular);
+        // Content width and font size of the 360px panel.
+        let (w, size) = (324.0, 21.0);
+
+        assert_eq!(elide(&mut fc, "SHORT - TITLE", w, size), "SHORT - TITLE");
+
+        let long = elide(&mut fc, "NAUTILUS POMPILIUS - СКОВАННЫЕ ОДНОЙ ЦЕПЬЮ", w, size);
+        assert_eq!(long, "NAUTILUS POMPILIUS - СКОВАННЫЕ...");
+        assert!(fc.measure_text(&long, size) <= w);
     }
 }

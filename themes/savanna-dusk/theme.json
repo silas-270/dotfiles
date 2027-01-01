@@ -1,5 +1,17 @@
 {
   "name": "Savanna Dusk",
+  "fastfetch_modules": [
+    "title",
+    "separator",
+    "os",
+    "kernel",
+    "shell",
+    "cpu",
+    "gpu",
+    "memory",
+    "disk",
+    "localip"
+  ],
   "special": {
     "background": "#54382B",
     "foreground": "#F2E3D5",

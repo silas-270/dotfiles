@@ -71,6 +71,14 @@ pub fn get_volume_and_mute() -> (f64, bool) {
     (0.7, false)
 }
 
+/// Tells rustbar to re-read the volume now instead of at its next slow poll.
+fn notify_bar() {
+    use std::io::Write;
+    if let Ok(mut s) = std::os::unix::net::UnixStream::connect(crate::paths::rustbar_socket()) {
+        let _ = s.write_all(b"volume_update");
+    }
+}
+
 pub fn set_volume(value: f64) {
     std::thread::spawn(move || {
         let pct = (value * 100.0).round() as i32;
@@ -89,6 +97,7 @@ pub fn set_volume(value: f64) {
                     .status();
             }
         }
+        notify_bar();
     });
 }
 
@@ -112,6 +121,7 @@ pub fn set_mute(muted: bool) {
                     .status();
             }
         }
+        notify_bar();
     });
 }
 

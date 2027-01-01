@@ -13,6 +13,11 @@
 
 set -uo pipefail
 
+# The native menu (bt-menu/) replaces this script; everything still calls it by
+# this name. The rofi version below remains as a fallback while it is not built.
+BT_MENU="$HOME/.config/dotfiles/hypr/scripts/target/release/bt-menu"
+[[ -x "$BT_MENU" ]] && exec "$BT_MENU"
+
 THEME="$HOME/.config/rofi/bluetooth.rasi"
 
 ICON_CONNECTED="󰄬"
@@ -24,6 +29,7 @@ AGENT_CAP="NoInputNoOutput"
 OP_TIMEOUT=20
 
 STATUS=""
+PROGRESS_PID=""
 
 die_msg() {
     rofi -e "$1" -theme "$THEME" >/dev/null 2>&1 || printf '%s\n' "$1" >&2
@@ -95,9 +101,9 @@ macs_from() {
     bluetoothctl devices ${1:+"$1"} 2>/dev/null | awk '$1=="Device"{print $2}'
 }
 
-DISPLAY=(); MACS=(); NAMES=(); STATES=(); ACTIVE_ROW=""
+ROWS=(); MACS=(); NAMES=(); STATES=(); ACTIVE_ROW=""
 build_devices() {
-    DISPLAY=(); MACS=(); NAMES=(); STATES=(); ACTIVE_ROW=""
+    ROWS=(); MACS=(); NAMES=(); STATES=(); ACTIVE_ROW=""
 
     local connected paired mac name state icon suffix batt i=0
     connected=" $(macs_from Connected | tr '\n' ' ')"
@@ -121,7 +127,7 @@ build_devices() {
             [[ -n "$batt" ]] && suffix="  (connected · ${batt}%)"
         fi
 
-        DISPLAY+=("$(printf '%s  %s%s' "$icon" "$name" "$suffix")")
+        ROWS+=("$(printf '%s  %s%s' "$icon" "$name" "$suffix")")
         MACS+=("$mac")
         NAMES+=("$name")
         STATES+=("$state")
@@ -135,13 +141,33 @@ build_devices() {
     )
 }
 
+# Live feedback while a slow operation runs. Without it the menu is simply gone
+# for up to a minute and STATUS lines like "Connecting…" are never seen. Each
+# step replaces a passive rofi window that only shows the message; Esc closes
+# it without cancelling the operation, whose result shows when the menu returns.
+progress() {
+    progress_end
+    rofi -dmenu -p "[ bluetooth ]" -mesg "$1" -pid "${XDG_RUNTIME_DIR:-/tmp}/rofi-bt-progress.pid" \
+         -theme "$THEME" -theme-str 'inputbar { children: [ prompt ]; } listview { enabled: false; }' \
+         </dev/null >/dev/null 2>&1 &
+    PROGRESS_PID=$!
+}
+
+progress_end() {
+    [[ -n "$PROGRESS_PID" ]] || return 0
+    kill "$PROGRESS_PID" 2>/dev/null
+    wait "$PROGRESS_PID" 2>/dev/null
+    PROGRESS_PID=""
+}
+trap progress_end EXIT
+
 # The smart one-click flow: power -> pair (agent-backed, only if needed)
 # -> trust -> connect, with each step guarded and its real error surfaced.
 smart_connect() {
     local mac="$1" name="$2" out err
 
     if ! is_powered; then
-        STATUS="Powering on…"
+        progress "Powering on…"
         power_on || { STATUS="Could not power on the adapter."; return 1; }
     fi
 
@@ -153,7 +179,10 @@ smart_connect() {
     # Pair only when actually needed; an already-paired device fails pair with
     # AlreadyExists, which must never abort the flow.
     if ! is_paired "$mac"; then
-        STATUS="Pairing with $(esc "$name")…"
+        # bluetoothd can fail to set its modes at boot ("Failed to set mode"),
+        # leaving the adapter non-bondable: pairing then never sticks.
+        bluetoothctl pairable on >/dev/null 2>&1
+        progress "Pairing with <b>$(esc "$name")</b>…"$'\n'"<small>Put the device in pairing mode.</small>"
         out="$(bluetoothctl --agent "$AGENT_CAP" --timeout "$OP_TIMEOUT" pair "$mac" 2>&1)"
         if ! is_paired "$mac"; then
             err="$(last_error "$out")"
@@ -166,7 +195,7 @@ smart_connect() {
 
     local attempt i
     for attempt in 1 2 3; do
-        STATUS="Connecting to $(esc "$name")…"
+        progress "Connecting to <b>$(esc "$name")</b>…  ($attempt/3)"
         out="$(bluetoothctl --timeout "$OP_TIMEOUT" connect "$mac" 2>&1)"
 
         # Verify against real state - the exit code lies.
@@ -208,7 +237,10 @@ while true; do
                    -mesg "${STATUS:-Bluetooth is <b>off</b>}" -theme "$THEME" 2>/dev/null)"
         [[ -z "$choice" ]] && exit 0
         STATUS=""
-        if power_on; then
+        progress "Powering on…"
+        power_on; ok=$?
+        progress_end
+        if (( ok == 0 )); then
             start_scan
             STATUS="Bluetooth enabled."
         else
@@ -219,14 +251,14 @@ while true; do
 
     build_devices
 
-    mesg="${STATUS:-<b>alt+r</b> scan   <b>alt+f</b> forget   <b>alt+x</b> turn Bluetooth off}"
+    mesg="${STATUS:-<b>alt+r</b> scan   <b>alt+d</b> forget   <b>alt+x</b> turn Bluetooth off}"
     active_args=()
     [[ -n "$ACTIVE_ROW" ]] && active_args=(-a "$ACTIVE_ROW")
 
-    if (( ${#DISPLAY[@]} == 0 )); then
+    if (( ${#ROWS[@]} == 0 )); then
         printf '(no devices - alt+r to scan)\n' \
             | rofi -dmenu -format i -p "[ bluetooth ]" -mesg "$mesg" \
-                   -kb-custom-1 "alt+r" -kb-custom-2 "alt+f" -kb-custom-3 "alt+x" \
+                   -kb-custom-1 "alt+r" -kb-custom-2 "alt+d" -kb-custom-3 "alt+x" \
                    -theme "$THEME" >/dev/null 2>&1
         rc=$?
         case $rc in
@@ -236,9 +268,9 @@ while true; do
         esac
     fi
 
-    choice="$(printf '%s\n' "${DISPLAY[@]}" \
+    choice="$(printf '%s\n' "${ROWS[@]}" \
         | rofi -dmenu -format i -p "[ bluetooth ]" -mesg "$mesg" "${active_args[@]}" \
-               -kb-custom-1 "alt+r" -kb-custom-2 "alt+f" -kb-custom-3 "alt+x" \
+               -kb-custom-1 "alt+r" -kb-custom-2 "alt+d" -kb-custom-3 "alt+x" \
                -theme "$THEME" 2>/dev/null)"
     rc=$?
 
@@ -267,13 +299,16 @@ while true; do
     mac="${MACS[$idx]}"; name="${NAMES[$idx]}"; state="${STATES[$idx]}"
 
     if [[ "$state" == "connected" ]]; then
+        progress "Disconnecting from <b>$(esc "$name")</b>…"
         bluetoothctl --timeout "$OP_TIMEOUT" disconnect "$mac" >/dev/null 2>&1
         if is_connected "$mac"; then
             STATUS="Failed to disconnect from $(esc "$name")"
         else
             STATUS="Disconnected from $(esc "$name")"
         fi
+        progress_end
     else
         smart_connect "$mac" "$name"
+        progress_end
     fi
 done

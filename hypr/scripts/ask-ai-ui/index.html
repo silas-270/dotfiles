@@ -200,6 +200,24 @@
       margin-right: 6px;
     }
 
+    #hide-btn {
+      position: absolute;
+      top: 6px;
+      right: 14px;
+      z-index: 1;
+      background: transparent;
+      border: none;
+      color: var(--fg-muted);
+      font-family: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      opacity: 0.6;
+    }
+    #hide-btn:hover {
+      opacity: 1;
+      color: var(--accent);
+    }
+
     #prompt-input {
       flex: 1;
       background: transparent;
@@ -219,6 +237,7 @@
   </style>
 </head>
 <body>
+  <button id="hide-btn" tabindex="-1">hide</button>
   <div id="terminal">
     <div id="history"></div>
     <div class="input-row" id="input-row">
@@ -243,6 +262,7 @@
     let currentResponseDiv = null;
     let currentRawText = '';
     let isThinking = false;
+    let renderPending = false;
 
     // Error capture forwarded to Python logger
     window.onerror = function(msg, url, line, col, err) {
@@ -327,18 +347,20 @@
 
     function renderMarkdownAndMath(text) {
       try {
-        text = normalizeUnicodeMath(text);
         const math = [];
-        // Protect display math
-        let s = text.replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])/g, m => {
-          math.push(m);
-          return `@@MATH_${math.length - 1}@@`;
-        });
-        // Protect inline math
-        s = s.replace(/(\$[^$\n]+?\$|\\\([\s\S]*?\\\))/g, m => {
-          math.push(m);
-          return `@@MATH_${math.length - 1}@@`;
-        });
+        const protectMath = str => str
+          // Display math
+          .replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])/g, m => {
+            math.push(m);
+            return `@@MATH_${math.length - 1}@@`;
+          })
+          // Inline math
+          .replace(/(\$[^$\n]+?\$|\\\([\s\S]*?\\\))/g, m => {
+            math.push(m);
+            return `@@MATH_${math.length - 1}@@`;
+          });
+        // Normalize unicode only outside existing math, then protect what it produced
+        let s = protectMath(normalizeUnicodeMath(protectMath(text)));
 
         let html = marked.parse(s, { breaks: true, gfm: true });
         html = html.replace(/@@MATH_(\d+)@@/g, (_, idx) => math[parseInt(idx, 10)]);
@@ -351,6 +373,10 @@
 
     function scrollToBottom() {
       terminal.scrollTop = terminal.scrollHeight;
+    }
+
+    function isNearBottom() {
+      return terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 40;
     }
 
     // Add user question to terminal
@@ -410,6 +436,18 @@
       isThinking = false;
       currentRawText += chunk;
 
+      // Re-rendering markdown + KaTeX is expensive; do it at most once per frame
+      if (!renderPending) {
+        renderPending = true;
+        requestAnimationFrame(renderCurrentResponse);
+      }
+    }
+
+    function renderCurrentResponse() {
+      renderPending = false;
+      if (!currentResponseDiv) return;
+      const stickToBottom = isNearBottom();
+
       try {
         currentResponseDiv.innerHTML = renderMarkdownAndMath(currentRawText);
         if (window.renderMathInElement) {
@@ -427,11 +465,13 @@
         currentResponseDiv.textContent = currentRawText;
       }
 
-      scrollToBottom();
+      if (stickToBottom) scrollToBottom();
     }
 
     // Turn complete
     function finishAiResponse() {
+      if (renderPending) renderCurrentResponse();
+      const stickToBottom = isNearBottom();
       stopSpinner();
       if (currentStatusDiv && isThinking) {
         currentStatusDiv.textContent = 'No response.';
@@ -443,8 +483,8 @@
 
       inputRow.style.display = 'flex';
       promptInput.disabled = false;
-      promptInput.focus();
-      scrollToBottom();
+      promptInput.focus({ preventScroll: true });
+      if (stickToBottom) scrollToBottom();
     }
 
     // Display error line in terminal
@@ -487,6 +527,11 @@
         }));
       }
     }
+
+    document.getElementById('hide-btn').addEventListener('click', () => {
+      window.webkit?.messageHandlers?.pybridge?.postMessage(JSON.stringify({ action: 'hide' }));
+      promptInput.focus({ preventScroll: true });
+    });
 
     // Keyboard handling: Enter submits, Shift+Enter newlines
     promptInput.addEventListener('keydown', e => {

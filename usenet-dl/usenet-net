@@ -19,6 +19,7 @@ CONF_DIR="/etc/usenet-dl"
 WG_CONF="$CONF_DIR/$IFACE.conf"
 TUNNEL_ENV="$CONF_DIR/tunnel.env"
 NNTPS_PORT="563"
+AUTOOFF="/run/usenet-autooff"
 
 die() { echo "usenet-net: $*" >&2; exit 1; }
 
@@ -100,7 +101,22 @@ cmd_on() {
 }
 
 cmd_off() {
+    rm -f "$AUTOOFF" "$AUTOOFF.armed"
     systemctl stop usenet-web.socket usenet-web.service usenet-dl.service usenet-net.service
+}
+
+# The flag lives in /run, so it is gone after the next boot. idle-shutdown acts on it.
+cmd_autooff() {
+    case "${1:-}" in
+        on)
+            systemctl is-active -q usenet-dl.service || die "NZBGet läuft nicht – erst 'usenet on'"
+            rm -f "$AUTOOFF.armed"
+            : > "$AUTOOFF" ;;
+        off)
+            rm -f "$AUTOOFF" "$AUTOOFF.armed" ;;
+        *)
+            die "Benutzung: usenet-net autooff on | off" ;;
+    esac
 }
 
 cmd_status() {
@@ -118,6 +134,7 @@ cmd_status() {
             | grep -oP 'counter packets \K[0-9]+' | head -1 | sed 's/^/blocked_out_packets=/' || true
     fi
     echo "client=$(systemctl is-active usenet-dl.service 2>/dev/null || true)"
+    if [[ -e "$AUTOOFF" ]]; then echo "autooff=on"; else echo "autooff=off"; fi
 }
 
 case "${1:-}" in
@@ -136,5 +153,6 @@ case "${1:-}" in
     on)     cmd_on ;;
     off)    cmd_off ;;
     status) cmd_status ;;
-    *)      die "Benutzung: usenet-net up | down | on | off | status | rules" ;;
+    autooff) cmd_autooff "${2:-}" ;;
+    *)      die "Benutzung: usenet-net up | down | on | off | status | autooff on|off | rules" ;;
 esac

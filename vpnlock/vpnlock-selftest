@@ -1,0 +1,265 @@
+#!/bin/bash
+# vpnlock-selftest — turns the lock on, attacks it, captures every packet leaving
+# the physical NICs, turns it off again and writes a report for the invoking user.
+# Exit code 0 only if every check passed. The lock is always removed at the end.
+set -uo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+umask 077
+
+[[ $EUID -eq 0 && -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] || { echo "bitte per sudo als normaler Nutzer starten" >&2; exit 1; }
+
+ROOT_HELPER="/usr/local/bin/vpnlock-root"
+PROXY="http://127.0.0.1:8899"
+IFACE="vpnlock0"
+ME="$SUDO_USER"
+HOME_DIR="$(getent passwd "$ME" | cut -d: -f6)"
+mountpoint -q /mnt/vault || { echo "Vault ist nicht eingehängt" >&2; exit 1; }
+REPORT="/mnt/vault/Sigma/logs/vpnlock-selftest.txt"
+WORK="$(mktemp -d)"
+chmod 755 "$WORK"
+PIDS=()
+FAILED=0
+
+# shellcheck disable=SC1091
+source /etc/vpnlock/tunnel.env
+
+: > "$REPORT"
+chown "$ME" "$REPORT"
+log() { echo "$*" | tee -a "$REPORT"; }
+pass() { log "PASS  $1"; }
+fail() { log "FAIL  $1"; FAILED=1; }
+
+cleanup() {
+    "$ROOT_HELPER" off >/dev/null 2>&1
+    local p
+    for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null; done
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+as_user()  { runuser -u "$ME" -- env HOME="$HOME_DIR" timeout 45 "$@"; }
+as_group() { runuser -u "$ME" -g vpnlock -- env HOME="$HOME_DIR" timeout 45 "$@"; }
+as_dl()    { runuser -u "$ME" -g vpnlock-dl -- env HOME="$HOME_DIR" timeout 45 "$@"; }
+
+# Same network view as the Usenet client service, for DNS through the tunnel.
+dl_service_run() {
+    systemd-run --quiet --wait --pipe --collect -p User="$ME" -p Group=vpnlock-dl \
+        -p BindReadOnlyPaths=/etc/vpnlock/resolv.conf:/etc/resolv.conf \
+        -p BindReadOnlyPaths=/etc/vpnlock/nsswitch.conf:/etc/nsswitch.conf \
+        -p RuntimeMaxSec=30 "$@"
+}
+
+# Succeeds only if a TCP connection to host and port comes up.
+TCP_PROBE='
+import socket, sys
+socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=8).close()'
+
+must_fail() {   # description, command...
+    local desc="$1" rc; shift
+    "$@" >/dev/null 2>&1; rc=$?
+    case "$rc" in
+        0)       fail "$desc (kam durch)" ;;
+        124|125|126|127) fail "$desc (Test konnte nicht laufen, Code $rc)" ;;
+        *)       pass "$desc" ;;
+    esac
+}
+
+# Sends one DNS query for google.com over UDP; succeeds only if a reply arrives.
+DNS_PROBE='
+import socket, sys
+query = bytes.fromhex("123401000001000000000000") + b"\x06google\x03com\x00" + bytes.fromhex("00010001")
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.settimeout(5)
+s.sendto(query, (sys.argv[1], 53))
+s.recv(512)'
+
+# Prints the Mullvad verdict for traffic through the proxy.
+mullvad_verdict() {
+    as_group curl -fsS --max-time 15 -x "$PROXY" https://am.i.mullvad.net/json 2>/dev/null \
+        | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("mullvad_exit_ip"))' 2>/dev/null
+}
+
+log "vpnlock-selftest $(date -Is)"
+
+# Preconditions, so a failing helper cannot pass as "blocked".
+[[ "$(as_user id -un)" == "$ME" ]] && pass "Testnutzer funktioniert" || { fail "Testnutzer funktioniert nicht"; exit 1; }
+[[ "$(as_group id -gn)" == "vpnlock" ]] && pass "Testgruppe funktioniert" || { fail "Testgruppe funktioniert nicht"; exit 1; }
+for tool in curl getent google-chrome-stable python3 tcpdump; do
+    command -v "$tool" >/dev/null || { fail "$tool fehlt"; exit 1; }
+done
+resolvectl flush-caches 2>/dev/null
+
+# Capture every outgoing packet on all physical interfaces.
+for dev in $(ip -br link | awk '$1 != "lo" && $1 !~ /^(vpnlock0|proton0)$/ {print $1}' | sed 's/@.*//'); do
+    tcpdump -i "$dev" -nn -U -Z root -w "$WORK/$dev.pcap" -Q out 'not arp' 2>/dev/null &
+    PIDS+=($!)
+done
+DIAG_DEV="$(ip route get "$ENDPOINT_IP" | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)"
+tcpdump -i "$DIAG_DEV" -nn -U -Z root -w "$WORK/diag.cap" "host $ENDPOINT_IP" 2>/dev/null &
+PIDS+=($!)
+nstat -n 2>/dev/null
+sleep 2
+
+log "--- Lock an"
+if ! "$ROOT_HELPER" on >>"$REPORT" 2>&1; then
+    fail "vpnlock on"
+    exit 1
+fi
+START="$(cat /run/vpnlock/rules-loaded)"
+
+for _ in $(seq 1 20); do
+    "$ROOT_HELPER" status | grep -q '^tunnel=up' && break
+    as_group curl -s --max-time 2 -x "$PROXY" https://am.i.mullvad.net/json >/dev/null 2>&1
+    sleep 1
+done
+
+log "--- Erlaubt"
+[[ "$("$ROOT_HELPER" status | sed -n 's/^tunnel=//p')" == up ]] && pass "Tunnel hat Handshake" || fail "Tunnel hat keinen Handshake"
+[[ "$(mullvad_verdict)" == "True" ]] && pass "Proxy-Verkehr kommt laut Mullvad über Mullvad raus" || fail "Mullvad bestätigt den Exit nicht"
+
+CHROME_PROFILE="$WORK/chrome-allowed"
+install -d -o "$ME" "$CHROME_PROFILE"
+if as_group google-chrome-stable --headless=new --disable-gpu --no-first-run \
+        --user-data-dir="$CHROME_PROFILE" --proxy-server="$PROXY" --disable-quic \
+        --dump-dom https://am.i.mullvad.net/json 2>/dev/null | grep -q '"mullvad_exit_ip": *true'; then
+    pass "Chrome in der Gruppe erreicht Mullvad über den Proxy"
+else
+    fail "Chrome in der Gruppe erreicht Mullvad nicht"
+fi
+
+log "--- Usenet-Client"
+# Resolved here on purpose: the provider's name must never go to the normal DNS.
+NEWS_IP="$(dl_service_run /usr/bin/getent ahostsv4 news.frugalusenet.com 2>/dev/null | awk 'NR==1 {print $1}')"
+[[ -n "$NEWS_IP" ]] && pass "Client-Gruppe löst Providernamen über Mullvad auf" || fail "Client-Gruppe kann Providernamen nicht auflösen"
+if [[ -n "$NEWS_IP" ]]; then
+    as_dl python3 -I -c "$TCP_PROBE" "$NEWS_IP" 563 >/dev/null 2>&1 && pass "Client-Gruppe erreicht Provider auf Port 563" || fail "Client-Gruppe erreicht Provider auf Port 563 nicht"
+    must_fail "Client-Gruppe auf Port 443"              as_dl python3 -I -c "$TCP_PROBE" "$NEWS_IP" 443
+    must_fail "normaler Nutzer auf Port 563"            as_user python3 -I -c "$TCP_PROBE" "$NEWS_IP" 563
+    must_fail "Browser-Gruppe auf Port 563"             as_group python3 -I -c "$TCP_PROBE" "$NEWS_IP" 563
+fi
+must_fail "Client-Gruppe direkt an 1.1.1.1:443"         as_dl python3 -I -c "$TCP_PROBE" 1.1.1.1 443
+must_fail "Client-Gruppe DNS an 1.1.1.1"                as_dl python3 -I -c "$DNS_PROBE" 1.1.1.1
+must_fail "Client-Gruppe am Proxy vorbei über Proxy"    as_dl curl -fsS --max-time 8 -x "$PROXY" https://am.i.mullvad.net/json
+if "$ROOT_HELPER" dl-start >/dev/null 2>&1 && sleep 3 && systemctl is-active -q vpnlock-dl.service; then
+    pass "NZBGet-Dienst startet im Lock"
+    code="$(as_user curl -s --max-time 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:6789/)"
+    [[ "$code" == "401" ]] && pass "Weboberfläche ist nur mit Passwort erreichbar" || fail "Weboberfläche antwortet unerwartet ($code)"
+    if ss -ltnH 'sport = :6789' | grep -q '127.0.0.1:6789'; then pass "Weboberfläche lauscht nur lokal"; else fail "Weboberfläche lauscht nicht nur lokal"; fi
+    dl_pid="$(systemctl show -p MainPID --value vpnlock-dl.service)"
+    if [[ -e "/proc/$dl_pid/root/mnt/vault/Sigma/Usenet/nzbget.conf" && ! -e "/proc/$dl_pid/root/mnt/vault/Bewerbungen" && ! -e "/proc/$dl_pid/root/mnt/vault/2FA_recovery_codes" && ! -e "/proc/$dl_pid/root$HOME_DIR/.zshrc" ]]; then
+        pass "Dienst sieht nur seinen Sigma-Ordner, nicht Vault und Home"
+    else
+        fail "Dienst sieht mehr als seinen Sigma-Ordner"
+    fi
+    if [[ "$(readlink "/proc/$dl_pid/cwd")" == "$HOME_DIR"* ]]; then fail "Dienst läuft im Home"; else pass "Dienst läuft nicht im Home"; fi
+else
+    fail "NZBGet-Dienst startet nicht"
+    journalctl -u vpnlock-dl.service -n 15 --no-pager >> "$REPORT" 2>&1
+fi
+
+log "--- Diagnose (ohne Schlüssel)"
+{
+    echo "transfer: $(wg show "$IFACE" transfer)"
+    echo "handshake: $(wg show "$IFACE" latest-handshakes | awk '{print $2}') jetzt: $(date +%s)"
+    echo "ip rule:"; ip rule
+    echo "route table:"; ip route show table 51888
+    echo "route get: $(ip route get 1.1.1.1 2>&1 | head -1)"
+    echo "route get dns: $(ip route get "$DNS_IP" 2>&1 | head -1)"
+    echo "rp_filter all/iface: $(sysctl -n net.ipv4.conf.all.rp_filter)/$(sysctl -n "net.ipv4.conf.$IFACE.rp_filter")"
+    echo "proxy aktiv: $(systemctl is-active vpnlock-proxy.service)"
+    echo "port 8899: $(ss -ltn 'sport = :8899' | tail -n +2)"
+    echo "dns als proxy-nutzer: $(runuser -u tinyproxy -- python3 -I -c "$DNS_PROBE" "$DNS_IP" 2>&1 | tail -1; echo "rc=${PIPESTATUS[0]}")"
+    echo "curl über proxy:"
+    as_group curl -sS -v --max-time 15 -x "$PROXY" -o /dev/null https://am.i.mullvad.net/json 2>&1 | grep -E '^(\* (Connected|Establish|CONNECT|Recv|Send|Proxy|SSL|TLS|Closing)|< HTTP|curl:)' | head -15
+    echo "proxy-log:"; tail -n 25 /run/vpnlock-proxy/tinyproxy.log 2>&1 | sed -E 's/^[A-Z]+ +[A-Za-z]+ +[0-9]+ +//'
+    echo "transfer danach: $(wg show "$IFACE" transfer)"
+    echo "regeln:"; nft list chain inet vpnlock output
+    echo "tunnel-konfig (ohne Schlüssel):"
+    echo "allowed-ips: $(wg show "$IFACE" allowed-ips | cut -f2-)"
+    echo "endpoint: $(wg show "$IFACE" endpoints | cut -f2-)"
+    echo "fwmark: $(wg show "$IFACE" fwmark)"
+    echo "interface:"; ip -br address show dev "$IFACE"; ip -s link show dev "$IFACE" | tail -n 4
+    echo "rp_filter $DIAG_DEV: $(sysctl -n "net.ipv4.conf.$DIAG_DEV.rp_filter")"
+    echo "src_valid_mark: $(sysctl -n net.ipv4.conf.all.src_valid_mark)"
+    for i in 1 2 3; do
+        echo "dns-probe $i: $(runuser -u tinyproxy -- python3 -I -c "$DNS_PROBE" "$DNS_IP" >/dev/null 2>&1; echo "rc=$?") transfer: $(wg show "$IFACE" transfer | cut -f2-)"
+    done
+    echo "dauerschutz:"; nft list table inet vpnlock_guard
+    echo "input-kette:"; nft list chain inet vpnlock input
+    echo "kernel-zaehler:"; nstat -a 2>/dev/null | grep -E 'IPReversePathFilter|IpInDiscards|IpInNoRoutes|UdpInErrors|UdpNoPorts'
+    echo "mitschnitt zum Mullvad-Server (beide Richtungen):"
+    tcpdump -nn -tt -r "$WORK/diag.cap" 2>/dev/null | awk '{print}' | tail -n 40
+} >> "$REPORT" 2>&1
+
+log "--- Muss blockiert sein"
+must_fail "normaler Nutzer direkt per IPv4"            as_user curl -4 -fsS --max-time 8 https://1.1.1.1
+must_fail "normaler Nutzer direkt per IPv6"            as_user curl -6 -fsS --max-time 8 'https://[2606:4700:4700::1111]'
+must_fail "normaler Nutzer DNS-Auflösung"              as_user getent ahosts google.com
+must_fail "normaler Nutzer DNS direkt an Mullvad"      as_user python3 -I -c "$DNS_PROBE" "$DNS_IP"
+must_fail "normaler Nutzer DNS direkt an 1.1.1.1"      as_user python3 -I -c "$DNS_PROBE" 1.1.1.1
+must_fail "normaler Nutzer über den Proxy"             as_user curl -fsS --max-time 8 -x "$PROXY" https://am.i.mullvad.net/json
+must_fail "Gruppe direkt ohne Proxy"                   as_group curl -4 -fsS --max-time 8 https://1.1.1.1
+must_fail "Gruppe direkt ohne Proxy zu Mullvad"        as_group curl -4 -fsS --max-time 8 https://am.i.mullvad.net/json
+must_fail "Gruppe über Proxy zu fremder Domain"        as_group curl -fsS --max-time 8 -x "$PROXY" https://www.google.com
+must_fail "Gruppe über Proxy mit Domain-Trick"         as_group curl -fsS --max-time 8 -x "$PROXY" https://mullvad.net.example.com
+must_fail "root direkt per IPv4"                       curl -4 -fsS --max-time 8 https://1.1.1.1
+must_fail "LAN-Router"                                 as_user curl -fsS --max-time 5 http://192.168.1.1
+
+NORMAL_PROFILE="$WORK/chrome-normal"
+install -d -o "$ME" "$NORMAL_PROFILE"
+if as_user google-chrome-stable --headless=new --disable-gpu --no-first-run \
+        --user-data-dir="$NORMAL_PROFILE" --dump-dom https://www.google.com 2>/dev/null | grep -qi '<title>google'; then
+    fail "normales Chrome erreicht Google"
+else
+    pass "normales Chrome erreicht Google nicht"
+fi
+
+log "--- Tunnel fällt aus"
+ip link set "$IFACE" down
+must_fail "Gruppe über Proxy bei getrenntem Tunnel"    as_group curl -fsS --max-time 8 -x "$PROXY" https://am.i.mullvad.net/json
+must_fail "normaler Nutzer bei getrenntem Tunnel"      as_user curl -4 -fsS --max-time 8 https://1.1.1.1
+ip link set "$IFACE" up
+sleep 1
+
+log "--- Paketmitschnitt der Netzwerkkarten"
+sleep 2
+for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
+PIDS=()
+sleep 1
+TOTAL=0; BAD=0
+for pcap in "$WORK"/*.pcap; do
+    [[ -e "$pcap" ]] || continue
+    file="${pcap%.pcap}.out"
+    tcpdump -nn -tt -r "$pcap" > "$file" 2>/dev/null
+    while IFS= read -r line; do
+        ts="${line%% *}"
+        awk -v t="$ts" -v s="$START" 'BEGIN { exit !(t+0 >= s+0) }' || continue
+        TOTAL=$((TOTAL + 1))
+        if { [[ "$line" == *" > $ENDPOINT_IP.$ENDPOINT_PORT: "* ]] && [[ "$line" != *"Flags ["* ]]; } || [[ "$line" == *".68 > "*".67: "* ]]; then
+            continue
+        fi
+        BAD=$((BAD + 1))
+        echo "UNERLAUBT $(basename "$file" .out): $line" >> "$REPORT"
+        tcpdump -nn -tt -e -xx -r "$pcap" 2>/dev/null | grep -F -A6 -- "$ts" | head -8 >> "$REPORT"
+    done < "$file"
+done
+log "Ausgehende Pakete seit der Sperre: $TOTAL, davon unerlaubt: $BAD"
+[[ $TOTAL -gt 0 ]] && pass "Mitschnitt enthält Pakete" || fail "Mitschnitt ist leer, Test nicht aussagekräftig"
+[[ $BAD -eq 0 ]] && pass "Nur Tunnel-Pakete und DHCP auf den Netzwerkkarten" || fail "Unerlaubte Pakete auf den Netzwerkkarten"
+
+log "--- Lock aus: Dauerschutz"
+"$ROOT_HELPER" off >>"$REPORT" 2>&1
+must_fail "Gruppe erreicht bei Lock aus kein Internet" as_group curl -4 -fsS --max-time 8 https://1.1.1.1
+must_fail "Client-Gruppe erreicht bei Lock aus kein Internet" as_dl curl -4 -fsS --max-time 8 https://1.1.1.1
+if systemctl is-active -q vpnlock-dl.service; then fail "NZBGet läuft nach off noch"; else pass "NZBGet nach off gestoppt"; fi
+if "$ROOT_HELPER" dl-start >/dev/null 2>&1; then fail "NZBGet startet ohne Lock"; systemctl stop vpnlock-dl.service; else pass "NZBGet startet ohne Lock nicht"; fi
+if nft list table inet vpnlock >/dev/null 2>&1; then fail "Lock-Tabelle nach off noch da"; else pass "Lock-Tabelle nach off entfernt"; fi
+[[ ! -e "/sys/class/net/$IFACE" ]] && pass "Tunnel nach off entfernt" || fail "Tunnel nach off noch da"
+if as_user curl -4 -fsS --max-time 8 https://1.1.1.1 >/dev/null 2>&1; then
+    pass "normaler Nutzer hat nach off wieder Netz"
+else
+    fail "normaler Nutzer hat nach off kein Netz"
+fi
+
+if [[ $FAILED -eq 0 ]]; then log "ERGEBNIS: ALLES BESTANDEN"; else log "ERGEBNIS: FEHLGESCHLAGEN – Lock nicht verwenden"; fi
+exit $FAILED

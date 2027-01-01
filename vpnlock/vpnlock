@@ -1,0 +1,86 @@
+#!/bin/bash
+# vpnlock — VPN lock: while on, this machine only reaches allowlisted sites
+# through Mullvad, and only from programs started in group "vpnlock".
+# User-facing wrapper; the work is done by the root-owned
+# /usr/local/bin/vpnlock-root (allowed passwordless via /etc/sudoers.d/vpnlock).
+#
+#   vpnlock on               lock on
+#   vpnlock off              stop anon programs, then lock off
+#   vpnlock status           lock + tunnel state, exit IP
+#   vpnlock allow <domain>   add a domain and its subdomains to the allowlist
+#   vpnlock blocked          domains the proxy refused during this lock
+#   vpnlock dl               start the Usenet client, print its web UI login
+#   vpnlock dl-stop          stop the Usenet client
+#   vpnlock notify           status as desktop notification (rustbar click)
+set -uo pipefail
+
+ROOT_HELPER="/usr/local/bin/vpnlock-root"
+PROXY="http://127.0.0.1:8899"
+
+notify_bar() {
+    python3 -I -c '
+import os, socket
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(1)
+s.connect(f"/tmp/rustbar-{os.getuid()}.sock")
+s.sendall(b"vpnlock_update")
+s.close()' 2>/dev/null || true
+}
+
+# Asks Mullvad itself, through the proxy, whether we exit through Mullvad.
+exit_info() {
+    newgrp vpnlock -c "curl -fsS --max-time 6 -x $PROXY https://am.i.mullvad.net/json" 2>/dev/null | python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("nicht erreichbar")
+    sys.exit()
+state = "Mullvad bestätigt" if d.get("mullvad_exit_ip") else "NICHT MULLVAD"
+print(d.get("ip", "?"), f"({state})")'
+}
+
+status_text() {
+    local st lock tunnel blocked
+    st="$(sudo -n "$ROOT_HELPER" status 2>/dev/null)" || { echo "Status nicht lesbar (sudo)"; return 1; }
+    lock="$(sed -n 's/^lock=//p' <<<"$st")"
+    tunnel="$(sed -n 's/^tunnel=//p' <<<"$st")"
+    blocked="$(sed -n 's/^blocked_out_packets=//p' <<<"$st")"
+    if [[ "$lock" == on ]]; then
+        echo "VPN-Lock: AN"
+        if [[ "$tunnel" == up ]]; then
+            echo "Tunnel:   verbunden (Mullvad)"
+            echo "Exit-IP:  $(exit_info)"
+        else
+            echo "Tunnel:   GETRENNT – aller Verkehr blockiert"
+        fi
+        echo "Blockiert seit Aktivierung: ${blocked:-0} Pakete"
+    else
+        echo "VPN-Lock: aus"
+    fi
+}
+
+case "${1:-}" in
+    on)
+        sudo "$ROOT_HELPER" on; rc=$?; notify_bar; exit $rc ;;
+    off)
+        sudo "$ROOT_HELPER" off; rc=$?; notify_bar; exit $rc ;;
+    status)
+        status_text ;;
+    allow)
+        [[ $# -eq 2 ]] || { echo "Benutzung: vpnlock allow <domain>" >&2; exit 2; }
+        sudo "$ROOT_HELPER" allow "$2" ;;
+    blocked)
+        sudo "$ROOT_HELPER" blocked ;;
+    dl)
+        sudo "$ROOT_HELPER" dl-start || exit $?
+        echo "NZBGet läuft: http://127.0.0.1:6789"
+        echo "Nutzer:   nzbget"
+        echo "Passwort: $(sed -n 's/^ControlPassword=//p' /mnt/vault/Sigma/Usenet/nzbget.conf)" ;;
+    dl-stop)
+        sudo "$ROOT_HELPER" dl-stop ;;
+    notify)
+        notify-send -a "VPN-Lock" "VPN-Lock" "$(status_text)" ;;
+    *)
+        echo "Benutzung: vpnlock on | off | status | allow <domain> | blocked | dl | dl-stop" >&2; exit 2 ;;
+esac

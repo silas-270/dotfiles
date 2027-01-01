@@ -12,11 +12,15 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
         mountpoint -q /mnt/sigma && sigma=unlocked
         usenet=off
         systemctl is-active -q usenet-dl.service && usenet=on
-        echo "sigma=$sigma usenet=$usenet" ;;
+        autooff=off
+        [[ -e /run/usenet-autooff ]] && autooff=on
+        echo "sigma=$sigma usenet=$usenet autooff=$autooff" ;;
     unlock)     exec "$BIN/sigma" unlock ;;
     lock)       exec "$BIN/sigma" lock ;;
     usenet-on)  exec "$BIN/usenet" on ;;
     usenet-off) exec "$BIN/usenet" off ;;
+    autooff-on)  exec "$BIN/usenet" autooff on ;;
+    autooff-off) exec "$BIN/usenet" autooff off ;;
     nzbget-login)
         conf=/mnt/sigma/usenet/nzbget.conf
         sed -n 's/^ControlUsername=//p' "$conf"

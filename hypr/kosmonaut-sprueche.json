@@ -1,0 +1,21 @@
+[
+	"Pojechali! (Los geht's!)\n– Juri Gagarin, 12. April 1961",
+	"Piep. Piep. Piep.\n– Sputnik 1, 1957",
+	"Houston hat jetzt auch ein Problem.",
+	"Im Weltraum hört dich niemand kompilieren.",
+	"Gagarin war nach 108 Minuten wieder zurück. Wie lange sitzt du schon hier? Steh mal kurz auf!",
+	"Auf der ISS geht 16-mal am Tag die Sonne auf. Bei dir reicht einmal, also denk ans Schlafen.",
+	"Alexei Leonow musste 1965 Luft aus seinem Raumanzug lassen, um wieder durch die Luke zu passen. Dein Bug ist auch lösbar.",
+	"Walentina Tereschkowa flog 1963 allein 48-mal um die Erde. Die eine Aufgabe schaffst du auch noch.",
+	"Lunochod 1 ist 1970 mit höchstens 2 km/h losgerollt und kam trotzdem über 10 km weit. Langsam ist auch vorwärts.",
+	"Auf dem Mond wiegt alles nur ein Sechstel. Deine To-do-Liste leider nicht.",
+	"Trink mal was. Hier oben wird sogar das Wasser recycelt, du hast einen Wasserhahn.",
+	["Warum war die Party auf dem Mond so langweilig?", "Keine Atmosphäre."],
+	["Wo geht ein Kosmonaut nach Feierabend hin?", "In die Space-Bar."],
+	"Ein kleiner Commit für dich, ein großer Diff für das Repo.",
+	"Erst testen, dann starten. Bei Raketen und bei rm -rf.",
+	"Bordcomputer-Tipp:\nsystemctl --failed zeigt dir, welche Dienste abgestürzt sind.",
+	"Bordcomputer-Tipp:\njournalctl -b -p err zeigt alle Fehler seit dem letzten Start.",
+	"Bordcomputer-Tipp:\nStrg+L räumt das Terminal auf, ohne dass deine Eingabe verloren geht.",
+	"Bordcomputer-Tipp:\npacman -Qdt findet Pakete, die niemand mehr braucht. Weltraumschrott, quasi."
+]

@@ -1,0 +1,15 @@
+[package]
+name = "launch-splash"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+shell-common.workspace = true
+smithay-client-toolkit.workspace = true
+wayland-client.workspace = true
+tiny-skia.workspace = true
+calloop.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+resvg = { version = "0.45", default-features = false }

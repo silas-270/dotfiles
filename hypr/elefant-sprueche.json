@@ -1,5 +1,19 @@
 [
-  "Na, wie läuft's?",
-  "Trink mal was. Ich hab heute schon 150 Liter.",
-  ["Kurze Pause?", "Schultern einmal hoch und wieder fallen lassen. So, besser."]
+	"Yesterday is history, tomorrow is a mystery, but today is a gift, that is why it is called the present.",
+	"Aus Fehlern wird man klug. Darum ist man nie klug genug, wenn man so wenig Fehler macht.",
+	"Es gibt nur zwei schwere Dinge in der Informatik: Cache-Invalidierung und Dinge benennen.\n– Phil Karlton",
+	"There are 10 types of people: those who understand binary and those who don't.",
+	"There's no place like 127.0.0.1.",
+	"It works on my machine.",
+	"Der frühe Vogel fängt den Wurm. Aber die zweite Maus bekommt den Käse.",
+	"Wer zuletzt lacht, hat's vermutlich nicht verstanden.",
+	"Linux-Tipp:\nsudo !! wiederholt den letzten Befehl mit sudo, wenn du es mal wieder vergessen hast.",
+	"Linux-Tipp:\nStrg+R durchsucht deine Bash-History. Nochmal Strg+R springt zum nächsten Treffer.",
+	"Linux-Tipp:\ncd - springt ins vorherige Verzeichnis zurück.",
+	"Linux-Tipp:\nAlt+. fügt das letzte Argument des vorigen Befehls ein.",
+	"Linux-Tipp:\nStrg+A springt an den Zeilenanfang, Strg+E ans Ende, Strg+W löscht das Wort davor.",
+	"Linux-Tipp:\ntail -f datei zeigt eine Logdatei live, während sie wächst.",
+	"Linux-Tipp:\nStrg+Z pausiert ein Programm, bg schickt es in den Hintergrund, fg holt es zurück.",
+	"Linux-Tipp:\ndu -sh * zeigt dir, welcher Ordner dein Laufwerk auffrisst.",
+	"Linux-Tipp:\npacman -Qe listet alle Pakete, die du selbst installiert hast."
 ]

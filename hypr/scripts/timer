@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Timer, der als Rahmen in der rustbar vollläuft.
+
+timer -s 90 | -m 25 | -h 2    Sekunden, Minuten, Stunden (auch kombiniert)
+timer 14:30                   bis zu dieser Uhrzeit (sonst morgen)
+timer -m 25 -elefant "Text"   am Ende kommt der Elefant und sagt den Text
+timer info                    was gerade läuft, sonst nichts
+timer stop                    abbrechen
+"""
+import fcntl
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta
+
+FILE = f"/run/user/{os.getuid()}/timer"
+SOCK = f"/tmp/rustbar-{os.getuid()}.sock"
+ELEFANT = os.path.expanduser("~/.local/bin/elefant")
+ELEFANT_LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "elefant.lock")
+UNITS = {"-s": 1, "-m": 60, "-h": 3600}
+
+
+def usage():
+    sys.exit(__doc__.strip())
+
+
+def poke():
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(SOCK)
+            s.sendall(b"timer_update")
+    except OSError:
+        print("rustbar läuft nicht, der Timer erscheint, sobald sie startet.", file=sys.stderr)
+
+
+def start(end, text=None):
+    entry = f"{time.time()} {end}\n"
+    with open(FILE + ".new", "w") as f:
+        f.write(entry)
+    os.replace(FILE + ".new", FILE)
+    poke()
+    if text:
+        # Eigene Sitzung, damit er das Schließen des Terminals überlebt
+        subprocess.Popen([sys.executable, os.path.realpath(__file__), "--warten", entry, text],
+                         start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def wait(entry, text):
+    """Hintergrundprozess: wartet auf das Ende, gibt auf, sobald der Timer nicht mehr seiner ist."""
+    end = float(entry.split()[1])
+    while True:
+        try:
+            with open(FILE) as f:
+                if f.read() != entry:
+                    return
+        except OSError:
+            return
+        left = end - time.time()
+        if left <= 0:
+            break
+        time.sleep(min(left, 5))  # kurze Schritte: sleep steht im Standby still
+    # Ist der Elefant gerade da, erst ausreden lassen
+    with open(ELEFANT_LOCK, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    subprocess.run([ELEFANT, text])
+
+
+def info():
+    try:
+        with open(FILE) as f:
+            end = float(f.read().split()[1])
+    except (OSError, IndexError, ValueError):
+        return
+    left = round(end - time.time())
+    if left > 0:
+        h, m, s = left // 3600, left // 60 % 60, left % 60
+        rest = f"{h}:{m:02}:{s:02}" if h else f"{m}:{s:02}"
+        print(f"noch {rest}, bis {datetime.fromtimestamp(end):%H:%M}")
+
+
+def main(args):
+    if len(args) == 3 and args[0] == "--warten":
+        return wait(*args[1:])
+    text = None
+    for flag in ("-elefant", "--elefant"):
+        if flag in args:
+            i = args.index(flag)
+            text = " ".join(args[i + 1:i + 2]).strip()
+            if not text:
+                usage()
+            args = args[:i] + args[i + 2:]
+            if args in (["info"], ["stop"]):
+                usage()
+    if args == ["info"]:
+        info()
+    elif args == ["stop"]:
+        if os.path.exists(FILE):
+            os.remove(FILE)
+            poke()
+    elif len(args) == 1 and (t := re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", args[0])):
+        now = datetime.now()
+        end = now.replace(hour=int(t[1]), minute=int(t[2]), second=0, microsecond=0)
+        if end <= now:
+            end += timedelta(days=1)
+        start(end.timestamp(), text)
+    else:
+        # -m 25, -m25, -h 1 -m 30
+        spec = " ".join(args)
+        if not re.fullmatch(r"(-[smh] ?\d{1,6} ?)+", spec, re.ASCII):
+            usage()
+        secs = sum(int(n) * UNITS[u] for u, n in re.findall(r"(-[smh]) ?(\d+)", spec))
+        if not secs:
+            usage()
+        start(time.time() + secs, text)
+
+
+main(sys.argv[1:])
