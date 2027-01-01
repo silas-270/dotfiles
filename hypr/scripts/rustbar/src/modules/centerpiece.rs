@@ -367,6 +367,8 @@ pub fn get_centerpiece_text() -> (String, bool) {
         track
     };
 
-    let icon = if status == PlaybackStatus::Paused { "\u{F03E4}" } else { "\u{F0388}" };
+    // The playing icon is a happy accident: a mangled U+F0388 (music note) that renders as
+    // an align-right glyph with an "8" printed over it and looks like an 80s "B". Keep it.
+    let icon = if status == PlaybackStatus::Paused { "\u{F03E4}" } else { "\u{F038}8" };
     (format!("{} {}", icon, truncated), status == PlaybackStatus::Playing)
 }
