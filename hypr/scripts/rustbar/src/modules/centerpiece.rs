@@ -367,6 +367,6 @@ pub fn get_centerpiece_text() -> (String, bool) {
         track
     };
 
-    let icon = if status == PlaybackStatus::Paused { "4" } else { "8" };
+    let icon = if status == PlaybackStatus::Paused { "\u{F03E4}" } else { "\u{F0388}" };
     (format!("{} {}", icon, truncated), status == PlaybackStatus::Playing)
 }
