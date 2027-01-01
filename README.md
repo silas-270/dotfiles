@@ -2,86 +2,86 @@
 
 # silas' dotfiles
 
-**Hyprland auf Arch, mit selbst geschriebener Shell in Rust und einem Kosmonauten, der ab und zu vorbeihüpft.**
+**Hyprland on Arch, with a hand-written shell in Rust and a cosmonaut who hops by every now and then.**
 
 `Hyprland` · `Rust` · `Python` · `Lua` · `I use Arch btw`
 
-![Desktop mit Red-Moon-Theme und rustbar](assets/01-desktop.png)
+![Desktop with the Red Moon theme and rustbar](assets/01-desktop.png)
 
 </div>
 
-## Der Kosmonaut
+## The cosmonaut
 
-![Der ASCII-Kosmonaut hüpft ins Bild, sagt einen Spruch und hüpft wieder raus](assets/kosmonaut.gif)
+![The ASCII cosmonaut hops into view, says a line and hops out again](assets/kosmonaut.gif)
 
-Hüpft in Mondschwerkraft über den Desktop, erzählt einen Spruch und verschwindet wieder. Die Bilder sind aus einem 3D-Modell in ASCII vorgerechnet.
+Hops across the desktop in lunar gravity, drops a line (in German) and leaves again. The frames are pre-rendered to ASCII from a 3D model.
 
-- `SUPER + ALT + E` ruft ihn sofort, `SUPER + E` startet eine Session: Dann schaut er alle 40 bis 70 Minuten von selbst vorbei.
-- Unter 7 % Akku kommt er ungefragt und warnt.
-- In den anderen Themes übernimmt ein **Elefant** den Job.
+- `SUPER + ALT + E` calls him right away. `SUPER + E` starts a session: he then drops by on his own every 40 to 70 minutes.
+- Below 7 % battery he shows up uninvited to warn you.
+- In the other themes, an **elephant** does the job.
 
 ## rustbar
 
-![rustbar im Leerlauf, mit Lyrics, mit Timer und bei leerem Akku](assets/06-rustbar.png)
+![rustbar when idle, with lyrics, with a timer and with a low battery](assets/06-rustbar.png)
 
-Eigene Leiste in Rust, ohne GTK oder Waybar.
+My own bar, written in Rust, without GTK or Waybar.
 
-- **Synced Lyrics:** `SUPER + B`, mit `Tab` auf den Song, `Leertaste`: Statt des Titels läuft der Text mit.
-- **Timer im Rahmen:** `timer -m 25` oder `timer 14:30`, und der Rahmen um die Mitte füllt sich, bis die Zeit um ist.
-- Komplett mit der Tastatur bedienbar.
+- **Synced lyrics:** `SUPER + B`, `Tab` to the song, `Space`, and the lyrics run along in place of the title.
+- **Timer in the border:** `timer -m 25` or `timer 14:30`, and the border around the center fills up until time is up.
+- Fully usable from the keyboard.
 
-## Was sonst noch drin ist
+## What else is in here
 
 | | |
 |:---:|:---:|
-| ![Control Center](assets/04-control-center.png) | ![Terminals](assets/03-terminals.png) |
-| **Control Center** (`SUPER + C`), auch in Rust: WLAN, Bluetooth, Helligkeit, Lautstärke, Musik, Session | **Terminals** in kitty mit Blur, fastfetch-Logo passend zum Theme |
-| ![App-Launcher](assets/05-launcher.png) | ![Kosmonaut neben dem Astronauten](assets/02-kosmonaut.png) |
-| **App-Launcher** (`SUPER + Leertaste`): Rofi mit Apps, Befehlen und Fenstern | **Houston** hat jetzt auch ein Problem |
+| ![Control center](assets/04-control-center.png) | ![Terminals](assets/03-terminals.png) |
+| **Control center** (`SUPER + C`), also in Rust: Wi-Fi, Bluetooth, brightness, volume, music, session | **Terminals** in kitty with blur and a fastfetch logo that matches the theme |
+| ![App launcher](assets/05-launcher.png) | ![Cosmonaut next to the astronaut](assets/02-kosmonaut.png) |
+| **App launcher** (`SUPER + Space`): Rofi with apps, commands and windows | **Houston** has a problem now, too |
 
-- **launch-splash:** Jede App bekommt sofort ein Platzhalterfenster mit Icon und blendet über, sobald sie fertig gezeichnet ist.
-- **session-restore:** Im Power-Menü `keep windows` ankreuzen, und nach dem nächsten Login liegen alle Apps wieder auf ihren Workspaces.
-- **anti-steal:** Zieht jemand am gesperrten Laptop das Ladekabel, kommt eine Signal-Nachricht aufs Handy.
-- **ask-ai:** Screenshot vom Fenster oder Bereich, dazu ein Chat-Overlay (`SUPER + A`).
-- **Login-Screen:** eine Savanne aus Textzeichen, direkt auf der TTY.
+- **launch-splash:** every app instantly gets a placeholder window with its icon and fades in once it has finished drawing.
+- **session-restore:** tick `keep windows` in the power menu, and after the next login all apps are back on their workspaces.
+- **anti-steal:** if someone pulls the charger while the laptop is locked, my phone gets a Signal message.
+- **ask-ai:** a screenshot of a window or region, with a chat overlay next to it (`SUPER + A`).
+- **Login screen:** a savanna made of text characters, right on the TTY.
 
 ## Themes
 
-`SUPER + T` wechselt das Theme, `SUPER + W` das Wallpaper.
+`SUPER + T` switches the theme, `SUPER + W` the wallpaper.
 
 | Theme | |
 |---|---|
-| **Red Moon** | fast schwarz mit rotem Akzent, Mond-Wallpaper, Kosmonaut |
-| **Savanna Dusk** | Savanne, Elefant |
-| **Matrix Green** | genau das, was du denkst |
+| **Red Moon** | almost black with a red accent, moon wallpaper, cosmonaut |
+| **Savanna Dusk** | savanna, elephant |
+| **Matrix Green** | exactly what you think it is |
 
-Eine `theme.json` färbt alles: Hyprland, Leiste, Control Center, Rofi, kitty, GTK 3/4, Qt, Ordner-Icons und sogar Spotify.
+A single `theme.json` colors everything: Hyprland, bar, control center, Rofi, kitty, GTK 3/4, Qt, folder icons and even Spotify.
 
-## Tasten
+## Keys
 
-| Taste | Aktion |
+| Key | Action |
 |---|---|
 | `SUPER + Enter` | Terminal |
-| `SUPER + Leertaste` | App-Launcher |
-| `SUPER + C` | Control Center |
-| `SUPER + B` | Leiste mit der Tastatur bedienen |
-| `SUPER + T` | Theme wechseln |
-| `SUPER + W` / `SUPER + SHIFT + W` | nächstes / voriges Wallpaper |
-| `SUPER + E` / `SUPER + ALT + E` | Begleiter-Session an und aus / sofort rufen |
-| `SUPER + A` / `SUPER + SHIFT + A` | KI zum Fenster / zu einem Bereich fragen |
-| `SUPER + A` im Lockscreen | anti-steal scharf stellen |
-| `SUPER + F` / `SUPER + SHIFT + F` | Fenster im Vollbild / ganzer Workspace randlos |
-| `SUPER + Q` / `SUPER + V` | Fenster schließen / schweben lassen |
-| `SUPER + 1` bis `5` / `SUPER + SHIFT + 1` bis `5` | Workspace wechseln / Fenster verschieben |
-| `SUPER + L` / `SUPER + M` | sperren / Power-Menü |
-| `Druck` | Screenshot von einem Bereich |
+| `SUPER + Space` | App launcher |
+| `SUPER + C` | Control center |
+| `SUPER + B` | Control the bar with the keyboard |
+| `SUPER + T` | Switch theme |
+| `SUPER + W` / `SUPER + SHIFT + W` | Next / previous wallpaper |
+| `SUPER + E` / `SUPER + ALT + E` | Toggle companion session / call him now |
+| `SUPER + A` / `SUPER + SHIFT + A` | Ask AI about the window / a region |
+| `SUPER + A` on the lock screen | Arm anti-steal |
+| `SUPER + F` / `SUPER + SHIFT + F` | Fullscreen window / borderless workspace |
+| `SUPER + Q` / `SUPER + V` | Close window / toggle floating |
+| `SUPER + 1` to `5` / `SUPER + SHIFT + 1` to `5` | Switch workspace / move window |
+| `SUPER + L` / `SUPER + M` | Lock / power menu |
+| `Print` | Screenshot of a region |
 
 ## Installation
 
 > [!WARNING]
-> Das ist mein persönliches Setup. `install.sh` ersetzt Configs in `~/.config` (echte Ordner werden als `.bak` gesichert) und kopiert mit `sudo` Dateien für SDDM und keyd. Lies es vorher durch.
+> This is my personal setup. `install.sh` replaces configs in `~/.config` (real folders are backed up as `.bak`) and uses `sudo` to copy files for SDDM and keyd. Read it first.
 
-**1. Pakete** (Arch, Hyprland ab 0.55 wegen der Lua-Config)
+**1. Packages** (Arch, Hyprland 0.55 or newer because of the Lua config)
 
 ```bash
 sudo pacman -S --needed hyprland hyprlock hyprshot hypridle sway waybar kitty rofi swaybg fastfetch \
@@ -91,9 +91,9 @@ sudo pacman -S --needed hyprland hyprlock hyprshot hypridle sway waybar kitty ro
   polkit-gnome adw-gtk-theme papirus-icon-theme ttf-jetbrains-mono-nerd thunar
 ```
 
-Dazu `wallust` aus dem AUR.
+Plus `wallust` from the AUR.
 
-**2. Klonen und installieren.** Das Repo muss unter `~/.config/dotfiles` liegen:
+**2. Clone and install.** The repo has to live in `~/.config/dotfiles`:
 
 ```bash
 git clone https://github.com/silas-270/dotfiles.git ~/.config/dotfiles
@@ -101,49 +101,49 @@ cd ~/.config/dotfiles
 ./install.sh
 ```
 
-**3. Neu starten**, dann mit `SUPER + T` ein Theme aussuchen.
+**3. Reboot**, then pick a theme with `SUPER + T`.
 
-`install.sh` verlinkt die Ordner aus dem Repo nach `~/.config`. Wer dort etwas ändert, ändert also direkt das Repo. `shell/custom_bash.sh` wird in `~/.bashrc` und `~/.zshrc` eingebunden.
+`install.sh` symlinks the folders from the repo into `~/.config`, so any change made there changes the repo directly. `shell/custom_bash.sh` is sourced from `~/.bashrc` and `~/.zshrc`.
 
-## Unter der Haube
+## Under the hood
 
 <details>
-<summary><b>Die eigenen Programme im Detail</b> (<code>hypr/scripts/</code>)</summary>
+<summary><b>The custom programs in detail</b> (<code>hypr/scripts/</code>)</summary>
 
-- **`rustbar`, `control-center`**: gestartet über `keep-alive.sh`, das sie nach einem Absturz neu startet.
-- **`timer`**: `timer -s 90`, `-m 25`, `-h 2` oder `timer 14:30`. `timer info` zeigt den Rest, `timer stop` bricht ab. Muss von Hand verlinkt werden: `ln -s ~/.config/dotfiles/hypr/scripts/timer ~/.local/bin/`
-- **`tile-fullscreen.lua`**: `SUPER + SHIFT + F` macht den ganzen Workspace randlos, also ohne Leiste, Border und Gaps.
-- **`launch-splash`**: `launch-splash/hyprland.lua` setzt die App exakt an den Platz des Platzhalters. Schließen bricht den Start ab. Merkt sich schwebende Fenster und Ladefenster in `~/.cache/launch-splash.windows`. Liefert auch die App-Liste für Rofi (`app-launcher.sh`). Überblendung: `FADE` in `veil.rs`, braucht `grim`.
-- **`link-apps.sh`**: gibt auch Links und Dateien aus anderen Programmen den Platzhalter (eigene Desktop-Einträge, `link-apps.sh remove` macht es rückgängig).
-- **`session-restore/`**: `SUPER + M`, mit der Leertaste `[x] keep windows` ankreuzen. Die Apps starten frisch und nur einmal, die Workspaces werden gebaut, ohne auf sie zu wechseln. Gemerkt in `~/.local/state/hypr-session.lua`.
-- **`bt-menu`**: Bluetooth-Menü, spricht direkt mit BlueZ. `rofi-bluetooth-menu.sh` startet es und ist der Fallback.
-- **`anti-steal.sh`**: braucht ein eingerichtetes `signal-cli`. Entschärft wird nur durch Entsperren.
-- **`login/login.py`** (neben `hypr/`): Savanne mit Session-Auswahl auf tty1. Wird von einem eigenen `session-menu` aufgerufen, das nicht im Repo liegt. Ansehen ohne Start: `python3 login/login.py`
+- **`rustbar`, `control-center`**: started through `keep-alive.sh`, which restarts them after a crash.
+- **`timer`**: `timer -s 90`, `-m 25`, `-h 2` or `timer 14:30`. `timer info` shows the time left, `timer stop` cancels. Has to be linked by hand: `ln -s ~/.config/dotfiles/hypr/scripts/timer ~/.local/bin/`
+- **`tile-fullscreen.lua`**: `SUPER + SHIFT + F` makes the whole workspace borderless: no bar, borders or gaps.
+- **`launch-splash`**: `launch-splash/hyprland.lua` puts the app exactly where the placeholder was. Closing the placeholder cancels the launch. Remembers floating windows and loading windows in `~/.cache/launch-splash.windows`. Also provides the app list for Rofi (`app-launcher.sh`). Crossfade: `FADE` in `veil.rs`, needs `grim`.
+- **`link-apps.sh`**: gives links and files opened from other programs the placeholder, too (custom desktop entries, `link-apps.sh remove` undoes it).
+- **`session-restore/`**: `SUPER + M`, then tick `[x] keep windows` with `Space`. The apps start fresh and only once, and the workspaces are built without switching to them. Stored in `~/.local/state/hypr-session.lua`.
+- **`bt-menu`**: Bluetooth menu that talks to BlueZ directly. `rofi-bluetooth-menu.sh` starts it and is the fallback.
+- **`anti-steal.sh`**: needs a configured `signal-cli`. Only unlocking disarms it.
+- **`login/login.py`** (next to `hypr/`): savanna with a session picker on tty1. Called by my own `session-menu`, which is not part of this repo. Preview it without starting anything: `python3 login/login.py`
 
 </details>
 
 <details>
-<summary><b>Wie die Farben überall hinkommen</b></summary>
+<summary><b>How the colors get everywhere</b></summary>
 
-`theme/apply.py <theme.json>` erzeugt alle Farben, auch für GTK 3/4 (`gtk/`), Qt (übernimmt GTK) und die Ordner-Icons (`Papirus-Dotfiles`). `--active` wendet das aktive Theme erneut an und läuft bei jedem Login.
+`theme/apply.py <theme.json>` generates all colors, including GTK 3/4 (`gtk/`), Qt (follows GTK) and the folder icons (`Papirus-Dotfiles`). `--active` reapplies the active theme and runs on every login.
 
-Spotify bekommt statt Grün den Akzent des Themes (nur Farbwerte im CSS, ohne Spicetify). Einmal `shell/spotify-accent` ausführen. Nach Spotify-Updates macht das der pacman-Hook `system/spotify-accent.hook` (nach `/etc/pacman.d/hooks/` kopieren). `spotify-accent restore` stellt das Original wieder her. Nach einem Theme-Wechsel Spotify neu starten.
+Spotify gets the theme's accent instead of green (only color values in the CSS, no Spicetify). Run `shell/spotify-accent` once. After Spotify updates, the pacman hook `system/spotify-accent.hook` takes care of it (copy it to `/etc/pacman.d/hooks/`). `spotify-accent restore` brings back the original. Restart Spotify after switching themes.
 
 </details>
 
 <details>
-<summary><b>Was wo liegt</b></summary>
+<summary><b>What lives where</b></summary>
 
-| Ordner | Inhalt |
+| Folder | Contents |
 |---|---|
-| `hypr/` | Hyprland-Config in Lua, eigene Programme und Skripte |
-| `themes/`, `theme/` | Themes mit Wallpapern, Farbgenerator |
-| `kitty/`, `rofi/`, `gtk/`, `fastfetch/`, `wallust/` | Configs der einzelnen Programme |
-| `shell/` | Ergänzungen für bash und zsh |
-| `login/`, `system/` | Login-Screen, SDDM, keyd, pacman-Hook |
-| `sway/`, `waybar/` | das alte Setup, läuft als Ausweichlösung |
-| `vpnlock/`, `usenet-dl/` | eigene VPN- und Download-Dienste |
+| `hypr/` | Hyprland config in Lua, custom programs and scripts |
+| `themes/`, `theme/` | Themes with wallpapers, color generator |
+| `kitty/`, `rofi/`, `gtk/`, `fastfetch/`, `wallust/` | Configs for the individual programs |
+| `shell/` | Additions for bash and zsh |
+| `login/`, `system/` | Login screen, SDDM, keyd, pacman hook |
+| `sway/`, `waybar/` | The old setup, kept as a fallback |
+| `vpnlock/`, `usenet-dl/` | Custom VPN and download services |
 
-Designregeln stehen in [STYLEGUIDE.md](STYLEGUIDE.md).
+Design rules are in [STYLEGUIDE.md](STYLEGUIDE.md).
 
 </details>
